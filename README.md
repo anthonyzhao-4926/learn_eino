@@ -4,12 +4,21 @@
 
 课程共 5 个阶段、21 课，覆盖 ChatModel、消息与模板、流式输出、Tool / RAG、compose 编排、ADK 智能体和综合实战。当前已开放第 01、02 课，其余课程按 [GUIDE.md](GUIDE.md) 的规划逐步补充。
 
+## 界面预览
+
+![课程目录与使用方法](docs/screenshots/course-home.webp)
+
+![第 02 课「对话与消息」讲义](docs/screenshots/lesson-02-conversation.webp)
+
 ## 项目结构
 
 ```text
 learn_eino/
 ├── README.md
 ├── GUIDE.md                  # 后续课程编写指南与分支约定
+├── docs/screenshots/         # README 界面预览截图
+│   ├── course-home.webp
+│   └── lesson-02-conversation.webp
 ├── web/                      # 讲义站点：目录页、各课 HTML、共享样式与侧边栏
 │   ├── index.html
 │   ├── 01-hello-chatmodel.html
@@ -85,6 +94,8 @@ go test ./...          # 额外真实调用 DeepSeek（消耗少量 token；无 
 ## 分支约定
 
 - `main` 保持每课完成后的稳定状态。
-- 每新增一课都从最新的 `main` 切出新分支，命名 `lesson/NN-slug`（如 `lesson/02-conversation`），
-  在该分支完成讲义、练习项目和目录更新，提交并推送后合并回 `main`。
-- 不要直接把新课改动提交到 `main`，也不要把多课混在同一个分支。
+- 每新增一课都先同步远端 `main`，再切出新分支，命名 `lesson/NN-slug`（如 `lesson/02-conversation`），
+  在该分支完成讲义、练习项目和目录更新，提交并推送到远端，在 GitHub 上开 PR 合并到 `main`。
+- **本地 `main` 只从远端 pull**：`git switch main && git pull --ff-only`。
+  不要在本地执行 `git merge` / `git rebase` 把特性分支合并进 `main`，也不要直接在 `main` 上提交。
+- 不要把多课混在同一个分支；课程合并后删除特性分支，再开始下一课。

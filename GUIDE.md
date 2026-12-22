@@ -61,8 +61,8 @@
 
 新增第 `NN` 课时，需要交付并更新下面几处：
 
-0. **在本课的新分支上开发**：先确保 `main` 是最新的，再切出 `lesson/NN-slug` 分支
-   （如 `lesson/02-conversation`），本课所有文件改动都提交在这个分支上；
+0. **在本课的新分支上开发**：先切到 `main` 并只从远端拉取（`git switch main && git pull --ff-only`），
+   再切出 `lesson/NN-slug` 分支（如 `lesson/02-conversation`），本课所有文件改动都提交在这个分支上；
    不要把多课混在同一个分支，也不直接往 `main` 提交。
 1. `web/NN-slug.html`：讲义页面。
 2. `exercises/NN-slug/`：独立可运行的 Go module。
@@ -75,8 +75,14 @@
 4. 相邻课程的 pager 链接（上一课 / 下一课）。
 5. 对应练习目录的 `README.md`（讲义的精简文字版）。
 
-> 分支约定：课程分支统一命名为 `lesson/NN-slug`，与讲义文件名一致；完成后提交并推送到远端，
-> 合并回 `main` 后再开始下一课，使 `main` 始终是每课完成后的稳定状态。
+> 分支约定：课程分支统一命名为 `lesson/NN-slug`，与讲义文件名一致；完成后把特性分支推送到远端，
+> 在 GitHub 上开 PR 合并到远端 `main`。**本地 `main` 只从远端 pull（推荐 `git pull --ff-only`），
+> 不要在本地执行 `git merge` / `git rebase` 把特性分支合并进 `main`**；合并完成后切回 `main`
+> 拉取最新代码，再开始下一课。
+>
+> **给 AI / 协作者的额外约定**：完成本课改动并推送本课分支后就停留在该分支上，
+> 不要自动切回本地 `main`，也不要自动在本地合并、rebase 或改写本地 `main`；
+> 只有用户明确要求，或远端 PR 已合并后需要同步时，才切回 `main` 并执行 `git pull --ff-only`。
 
 ---
 
@@ -231,7 +237,8 @@ exercises/NN-kebab-slug/
 
 ## 6. 新增一课的操作清单
 
-0. **建分支**：从最新的 `main` 切出本课分支 `git checkout -b lesson/NN-slug`，后续改动都在这个分支上完成。
+0. **建分支**：`git switch main && git pull --ff-only` 同步远端后再切出本课分支
+   `git switch -c lesson/NN-slug`，后续改动都在这个分支上完成。
 1. **读源码**：先在本地 `git_repo/eino` 中核对本课涉及的接口、构造器和示例（测试文件是最好的用法参考）。
 2. **建练习项目**：
    - 复制 01 课的服务脚手架（main/server/tests），按本课主题改名 module；
@@ -254,7 +261,9 @@ exercises/NN-kebab-slug/
    - 扫描工作区确认没有把 API Key 写进任何非 `.env` 文件；
    - 验证完停掉本地服务，确保 8080 端口释放；
    - 不破坏已有课程页面及其链接。
-7. **提交与合并**：在本课分支上提交全部改动并推送到远端，再合并回 `main`（可走 PR），确认 `main` 通过上述验证。
+7. **提交与合并**：在本课分支上提交全部改动并推送到远端，在 GitHub 上开 PR 合并到远端 `main`；
+   合并后本地切回 `main` 执行 `git pull --ff-only` 同步，**不要在本地把特性分支 merge 进 `main`**。
+   若 PR 尚未合并，完成推送后就留在本课分支，不要自动切回本地 `main`。
 
 ---
 
