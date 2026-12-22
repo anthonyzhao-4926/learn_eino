@@ -27,6 +27,10 @@ go run .
 
 侧边栏支持点击 📎 上传、粘贴或拖拽图片（JPEG / PNG / GIF / WebP），图片会随对话历史一起发给本地 Go 服务。
 
+本课侧边栏默认开启「推理模式」：会调用 `POST /api/reason`（`deepseek-reasoner`），并在回复气泡里展示
+`ReasoningContent` 思考过程；点击顶部「推理模式」按钮可切回普通 `deepseek-chat` 对话（`POST /api/chat`）。
+推理模式只演示文本消息，图片消息请在普通模式下发送。
+
 ## 本课接口
 
 | 接口 | 作用 |

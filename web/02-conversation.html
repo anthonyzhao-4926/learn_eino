@@ -37,7 +37,11 @@
     <h2 id="start">启动练习</h2>
     <p>练习册根目录的 <code>.env</code> 里配置 DeepSeek API Key：</p>
     <pre><code>DEEPSEEK_API_KEY=sk-xxxx</code></pre>
-    <p>启动服务后终端会输出讲义链接，点击打开讲义，再点右下角 <strong>「问 Eino」</strong> 进行多轮对话；侧边栏同样支持图片消息：</p>
+    <p>
+      启动服务后终端会输出讲义链接，点击打开讲义，再点右下角 <strong>「问 Eino」</strong> 进行多轮对话；
+      本课侧边栏默认开启 <strong>「推理模式」</strong>，会调用 <code>deepseek-reasoner</code> 并把思考过程显示在回复里，
+      点击侧边栏顶部的「推理模式」按钮即可切回普通 <code>deepseek-chat</code> 对话。
+    </p>
     <pre><code>cd exercises/02-conversation
 go run .
 
@@ -46,7 +50,8 @@ go run .
     <p>
       本课还提供了三个用来观察消息的接口：<code>POST /api/messages</code> 只构造消息、不调用模型；
       <code>GET /api/messages/example</code> 返回一组固定示例；<code>POST /api/reason</code>
-      用推理模型回答一次。后文会给出对应的 curl 示例。
+      用推理模型回答一次。后文会给出对应的 curl 示例。侧边栏的「推理模式」调用的就是 <code>/api/reason</code>，
+      关闭后走 <code>/api/chat</code>。
     </p>
 
     <h2 id="walkthrough">代码走读</h2>
@@ -374,6 +379,7 @@ go test ./...          # 额外真实调用多轮对话和 deepseek-reasoner（�
     学 Eino · 每课一个独立可运行的 Go 项目。运行命令统一为在练习目录内执行 <code>go run .</code> / <code>go test ./...</code>。
   </footer>
 
+  <script>window.EINO_ENABLE_REASONING = true;</script>
   <script src="chat.js"></script>
   <script src="app.js"></script>
 </body>
