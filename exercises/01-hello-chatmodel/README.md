@@ -156,4 +156,4 @@ go test ./...          # 额外真实调用一次 DeepSeek（消耗少量 token�
 
 ## 下一课
 
-`02-multi-turn`：深入消息角色与多轮上下文——理解 system / user / assistant / tool 四种消息各司其职。
+`02-conversation`：深入消息角色与多轮上下文——理解 system / user / assistant / tool 四种消息各司其职，认识多模态片段与 `ReasoningContent`。

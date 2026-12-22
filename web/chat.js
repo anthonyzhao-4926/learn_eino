@@ -38,8 +38,7 @@
       '<div class="chat-body" data-role="body">' +
         '<div class="chat-empty" data-role="empty">' +
           "<p>关于 Eino 的问题，可以在这里直接问，也可以粘贴或上传图片。</p>" +
-          '<p class="chat-empty-hint">支持 JPEG / PNG / GIF / WebP。对话由本地 Go 服务转给 DeepSeek；如果还没启动，请先在 ' +
-          "<code>exercises/01-hello-chatmodel</code> 执行 <code>go run .</code>。</p>" +
+          '<p class="chat-empty-hint">支持 JPEG / PNG / GIF / WebP。对话由本地 Go 服务转给 DeepSeek；如果还没启动，请先在当前课程的练习目录执行 <code>go run .</code>。</p>' +
         "</div>" +
       "</div>" +
       '<div class="chat-attachments" data-role="attachments" hidden></div>' +
@@ -390,7 +389,7 @@
           throw new Error(
             "没有找到可用的对话接口（已尝试：" +
               candidates.join("、") +
-              "）。请先在 exercises/01-hello-chatmodel 目录执行 go run ."
+              "）。请先在当前课程的练习目录执行 go run ."
           );
         }
         throw lastErr || new Error("无法连接到本地服务");
@@ -418,7 +417,7 @@
         msg =
           "连接不上本地服务（已尝试：" +
           candidates.join("、") +
-          "）。请先在 exercises/01-hello-chatmodel 目录执行 go run .";
+          "）。请先在当前课程的练习目录执行 go run .";
       }
       appendMessage("error", msg, true);
     } finally {

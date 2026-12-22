@@ -52,7 +52,7 @@
     <h2 id="lessons">课程列表</h2>
     <div class="catalog" id="catalog">
       <div class="catalog-head">
-        <span class="catalog-stats">5 个阶段 · 21 课 · 已开放 1 课</span>
+        <span class="catalog-stats">5 个阶段 · 21 课 · 已开放 2 课</span>
         <div class="catalog-tools">
           <input class="catalog-search" id="lesson-search" type="search"
                  placeholder="搜索课程…" aria-label="搜索课程" />
@@ -64,8 +64,8 @@
         <summary>
           <span class="module-badge">阶段 1</span>
           <span class="module-title">基础入门</span>
-          <span class="module-meta">1 / 4 已开放</span>
-          <span class="module-progress"><span style="width: 25%"></span></span>
+          <span class="module-meta">2 / 4 已开放</span>
+          <span class="module-progress"><span style="width: 50%"></span></span>
           <span class="chevron" aria-hidden="true">▶</span>
         </summary>
         <div class="syllabus-list">
@@ -81,14 +81,18 @@
               <span class="row-arrow" aria-hidden="true">→</span>
             </span>
           </a>
-          <div class="lesson-row placeholder" data-search="02 对话 消息 多轮 角色 历史 多模态 reasoningcontent multimodal system user assistant tool">
+          <a class="lesson-row available" href="02-conversation.html"
+             data-search="02 对话 消息 多轮 角色 历史 多模态 reasoningcontent multimodal system user assistant tool deepseek-reasoner 推理">
             <span class="lesson-num">02</span>
             <span class="lesson-info">
               <span class="lesson-title">对话与消息</span>
-              <span class="lesson-desc">多轮对话与消息结构：角色、历史、多模态内容与 ReasoningContent。</span>
+              <span class="lesson-desc">把对话理解成有序的消息切片：角色、多轮历史、多模态片段与 ReasoningContent。</span>
             </span>
-            <span class="lesson-action"><span class="lesson-status">待建</span></span>
-          </div>
+            <span class="lesson-action">
+              <span class="lesson-status">可学习</span>
+              <span class="row-arrow" aria-hidden="true">→</span>
+            </span>
+          </a>
           <div class="lesson-row placeholder" data-search="03 chattemplate 模板 变量 提示词 messagesplaceholder prompt">
             <span class="lesson-num">03</span>
             <span class="lesson-info">
@@ -303,23 +307,33 @@
 ├── web/                           # 静态 HTML 讲义（由 Go 服务一起托管）
 │   ├── index.html
 │   ├── 01-hello-chatmodel.html
+│   ├── 02-conversation.html
 │   ├── style.css                  # 含侧边栏 .chat-* 样式
 │   ├── chat.js                    # 右侧对话侧边栏（所有讲义页共享）
 │   └── app.js                     # 语法高亮 + 代码块复制 + 目录筛选
 └── exercises/
-    └── 01-hello-chatmodel/        # 独立 Go 项目（托管讲义 + 提供 API）
+    ├── 01-hello-chatmodel/        # 独立 Go 项目（托管讲义 + 提供 API）
+    │   ├── go.mod
+    │   ├── main.go                # 启动服务（托管讲义 + 调用 Eino）
+    │   ├── server.go              # 处理对话请求：转成 schema.Message → Generate
+    │   ├── vision.go              # 图片消息的最小 DeepSeek 适配器
+    │   ├── server_test.go
+    │   ├── vision_test.go
+    │   ├── main_test.go
+    │   └── README.md
+    └── 02-conversation/           # 第二课：多轮对话 + 推理模型演示
         ├── go.mod
-        ├── main.go                # 启动服务（托管讲义 + 调用 Eino）
-        ├── server.go              # 处理对话请求：转成 schema.Message → Generate
+        ├── main.go                # 启动服务、构造对话 / 推理模型
+        ├── message.go             # 消息构造与多模态字段
+        ├── reason.go              # deepseek-reasoner 调用与 ReasoningContent
+        ├── server.go              # /api/chat、/api/reason、/api/messages
         ├── vision.go              # 图片消息的最小 DeepSeek 适配器
-        ├── server_test.go
-        ├── vision_test.go
-        ├── main_test.go
+        ├── *_test.go
         └── README.md</code></pre>
 
     <h2 id="start">快速开始</h2>
-    <pre><code># 1. 启动第一课的本地服务（同时托管讲义）
-cd exercises/01-hello-chatmodel
+    <pre><code># 1. 启动当前课程的本地服务（以第 02 课为例，同时托管讲义）
+cd exercises/02-conversation
 go run .
 
 # 2. 终端会输出讲义链接 http://127.0.0.1:8080/，直接点击打开讲义，
@@ -329,8 +343,8 @@ go run .
 go test -short ./...</code></pre>
 
     <nav class="pager">
-      <span></span>
-      <a href="01-hello-chatmodel.html">开始第一课 →</a>
+      <a href="01-hello-chatmodel.html">← 第 01 课</a>
+      <a href="02-conversation.html">进入第二课 →</a>
     </nav>
   </main>
 
