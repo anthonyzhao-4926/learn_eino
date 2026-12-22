@@ -170,6 +170,229 @@
     });
   }
 
+  // 把 curl 命令解析成 fetch 请求参数；解析不了就返回 null，不显示执行按钮。
+  function parseCurlCommand(src) {
+    var trimmed = src.trim();
+    if (!/^curl(\s|$)/.test(trimmed)) return null;
+
+    // 先去掉 bash 的换行续行符，再按引号规则切分参数。
+    var text = src.replace(/\\\r?\n/g, " ");
+    var tokens = [];
+    var cur = "";
+    var quote = "";
+    var hasToken = false;
+    for (var i = 0; i < text.length; i++) {
+      var ch = text[i];
+      if (quote) {
+        if (ch === quote) {
+          quote = "";
+        } else if (quote === '"' && ch === "\\" && i + 1 < text.length) {
+          cur += text[++i];
+        } else {
+          cur += ch;
+        }
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        quote = ch;
+        hasToken = true;
+        continue;
+      }
+      if (ch === "\\" && i + 1 < text.length) {
+        cur += text[++i];
+        hasToken = true;
+        continue;
+      }
+      if (/\s/.test(ch)) {
+        if (hasToken) {
+          tokens.push(cur);
+          cur = "";
+          hasToken = false;
+        }
+      } else {
+        cur += ch;
+        hasToken = true;
+      }
+    }
+    if (quote) return null;
+    if (hasToken) tokens.push(cur);
+    if (tokens.length < 2 || tokens[0] !== "curl") return null;
+
+    var method = "";
+    var headers = {};
+    var body = null;
+    var urls = [];
+    for (var j = 1; j < tokens.length; j++) {
+      var t = tokens[j];
+      if (
+        t === "-s" ||
+        t === "-S" ||
+        t === "-sS" ||
+        t === "-Ss" ||
+        t === "--silent" ||
+        t === "--show-error" ||
+        t === "-i" ||
+        t === "--include" ||
+        t === "-L" ||
+        t === "--location"
+      ) {
+        continue;
+      }
+      if (t === "-X" || t === "--request") {
+        if (j + 1 >= tokens.length) return null;
+        method = tokens[++j];
+        continue;
+      }
+      if (t === "-H" || t === "--header") {
+        if (j + 1 >= tokens.length) return null;
+        var header = tokens[++j];
+        var colon = header.indexOf(":");
+        if (colon > 0) {
+          headers[header.slice(0, colon).trim()] = header.slice(colon + 1).trim();
+        }
+        continue;
+      }
+      if (t === "-d" || t === "--data" || t === "--data-raw" || t === "--data-binary") {
+        if (j + 1 >= tokens.length) return null;
+        body = tokens[++j];
+        continue;
+      }
+      if (t === "--json") {
+        if (j + 1 >= tokens.length) return null;
+        body = tokens[++j];
+        if (!headers["Content-Type"] && !headers["content-type"]) {
+          headers["Content-Type"] = "application/json";
+        }
+        continue;
+      }
+      if (t.charAt(0) === "-") return null;
+      urls.push(t);
+    }
+    if (urls.length !== 1) return null;
+
+    var urlObj;
+    try {
+      urlObj = new URL(urls[0]);
+    } catch (e) {
+      return null;
+    }
+    if (urlObj.protocol !== "http:" && urlObj.protocol !== "https:") return null;
+    if (!method) method = body !== null ? "POST" : "GET";
+    return {
+      method: method.toUpperCase(),
+      headers: headers,
+      body: body,
+      urlObj: urlObj,
+    };
+  }
+
+  // 页面由本地服务托管时优先同源请求；否则回退到 curl 里写的本地地址。
+  // 这样即使换端口或从 file:// 打开讲义，执行按钮也能找到本地接口。
+  function curlCandidateURLs(urlObj) {
+    var path = urlObj.pathname + urlObj.search;
+    var list = [];
+    var isLocal = urlObj.hostname === "127.0.0.1" || urlObj.hostname === "localhost";
+    if (/^https?:$/.test(location.protocol) && isLocal) {
+      list.push(location.origin + path);
+    }
+    list.push(urlObj.origin + path);
+    return list.filter(function (item, index, arr) {
+      return arr.indexOf(item) === index;
+    });
+  }
+
+  async function executeCurl(parsed) {
+    var urls = curlCandidateURLs(parsed.urlObj);
+    var lastErr = null;
+    for (var i = 0; i < urls.length; i++) {
+      try {
+        var options = { method: parsed.method, headers: parsed.headers };
+        if (parsed.body !== null && parsed.method !== "GET" && parsed.method !== "HEAD") {
+          options.body = parsed.body;
+        }
+        var res = await fetch(urls[i], options);
+        if ((res.status === 404 || res.status === 405) && i < urls.length - 1) {
+          lastErr = new Error("HTTP " + res.status);
+          continue;
+        }
+        var text = await res.text();
+        var output = text;
+        var contentType = res.headers.get("Content-Type") || "";
+        if (contentType.indexOf("application/json") !== -1 || /^\s*[\[{]/.test(text)) {
+          try {
+            output = JSON.stringify(JSON.parse(text), null, 2);
+          } catch (e) {
+            /* 不是合法 JSON 时保留原文 */
+          }
+        }
+        return { ok: res.ok, status: res.status, text: output || "(空响应)" };
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr || new Error("请求失败");
+  }
+
+  function showRunOutput(pre, result, isError) {
+    var panel = pre.nextElementSibling;
+    if (!panel || !panel.classList || !panel.classList.contains("run-panel")) {
+      panel = document.createElement("div");
+      panel.className = "run-panel";
+      pre.parentNode.insertBefore(panel, pre.nextSibling);
+    }
+    panel.hidden = false;
+    panel.innerHTML = "";
+
+    var head = document.createElement("div");
+    head.className = "run-panel-head";
+    head.textContent = isError ? "执行失败" : "执行结果 · HTTP " + result.status;
+
+    var body = document.createElement("pre");
+    body.className = "run-panel-body";
+    body.textContent = isError ? result : result.text;
+
+    panel.appendChild(head);
+    panel.appendChild(body);
+  }
+
+  function addRunButtons() {
+    document.querySelectorAll("pre").forEach(function (pre) {
+      if (pre.querySelector(".run-btn")) return;
+      var code = pre.querySelector("code");
+      if (!code) return;
+      var parsed = parseCurlCommand(code.textContent || "");
+      if (!parsed) return;
+
+      var btn = document.createElement("button");
+      btn.className = "run-btn";
+      btn.type = "button";
+      btn.textContent = "执行";
+      btn.title = "执行这条 curl 并在下方查看输出";
+      btn.addEventListener("click", function () {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = "执行中…";
+        executeCurl(parsed).then(
+          function (result) {
+            showRunOutput(pre, result, false);
+          },
+          function (err) {
+            var message = String((err && err.message) || err);
+            if (err instanceof TypeError) {
+              message += "\n请先在当前课程的练习目录执行 go run .";
+            }
+            showRunOutput(pre, message, true);
+          }
+        ).then(function () {
+          btn.disabled = false;
+          btn.textContent = "执行";
+        });
+      });
+      pre.classList.add("has-run");
+      pre.appendChild(btn);
+    });
+  }
+
   function fallback(text, done) {
     var ta = document.createElement("textarea");
     ta.value = text;
@@ -237,6 +460,7 @@
   document.addEventListener("DOMContentLoaded", function () {
     highlightAll();
     addCopyButtons();
+    addRunButtons();
     setupCatalog();
   });
 })();

@@ -171,6 +171,7 @@ func toSchemaMessages(in []chatMessage) ([]*schema.Message, error) {
       想直接看构造结果，可以启动服务后调用示例接口（它构造了 system、带文字+图片的 user、
       带 <code>ReasoningContent</code> 的 assistant 和后续 user）：
     </p>
+    <p>讲义里的 curl 代码块右上角带有 <strong>「执行」</strong> 按钮，服务启动后点击即可直接发送请求，并在代码块下方查看返回结果。</p>
     <pre><code>curl -s http://127.0.0.1:8080/api/messages/example</code></pre>
 
     <h3>走读二：调用推理模型，读取思考过程</h3>
