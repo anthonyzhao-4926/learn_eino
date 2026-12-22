@@ -343,13 +343,58 @@
     panel.hidden = false;
     panel.innerHTML = "";
 
+    var text = isError ? result : result.text;
+    var html = escapeHTML(text);
+    var lang = "";
+    if (!isError) {
+      var trimmed = text.trim();
+      if (trimmed.charAt(0) === "{" || trimmed.charAt(0) === "[") {
+        try {
+          JSON.parse(text);
+          html = highlightJSON(text);
+          lang = "JSON";
+        } catch (e) {
+          /* 不是合法 JSON 时按普通文本显示 */
+        }
+      }
+    }
+
     var head = document.createElement("div");
-    head.className = "run-panel-head";
-    head.textContent = isError ? "执行失败" : "执行结果 · HTTP " + result.status;
+    head.className = "run-panel-head" + (isError ? " error" : "");
+
+    var title = document.createElement("span");
+    title.textContent = isError
+      ? "执行失败"
+      : "执行结果 · HTTP " + result.status + (lang ? " · " + lang : "");
+
+    var copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "run-copy-btn";
+    copyBtn.textContent = "复制";
+    copyBtn.addEventListener("click", function () {
+      var done = function () {
+        copyBtn.textContent = "已复制";
+        setTimeout(function () {
+          copyBtn.textContent = "复制";
+        }, 1200);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () {
+          fallback(text, done);
+        });
+      } else {
+        fallback(text, done);
+      }
+    });
+
+    head.appendChild(title);
+    head.appendChild(copyBtn);
 
     var body = document.createElement("pre");
     body.className = "run-panel-body";
-    body.textContent = isError ? result : result.text;
+    var code = document.createElement("code");
+    code.innerHTML = html;
+    body.appendChild(code);
 
     panel.appendChild(head);
     panel.appendChild(body);
