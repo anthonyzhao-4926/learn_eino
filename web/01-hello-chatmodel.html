@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>01 · 你好，ChatModel — 学 Eino</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">学 <span>Eino</span></a>
+      <nav>
+        <a href="index.html">课程目录</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <span class="eyebrow">Lesson 01</span>
+      <h1>你好，ChatModel</h1>
+      <p class="lead">
+        用真实的 <strong>DeepSeek</strong> 模型跑通一次对话：准备消息 → 调用模型 → 读取回复。
+        先读两段完整代码，再用文字把它用到的对象和接口讲清楚。
+      </p>
+    </div>
+
+    <h2 id="goals">本课目标</h2>
+    <ul>
+      <li>能说出 ChatModel 接口的两个方法，以及阻塞调用与流式调用的区别。</li>
+      <li>能用 Eino 的消息构造函数组装对话并真实调用 DeepSeek。</li>
+      <li>能看懂一次请求从浏览器到模型再返回的完整链路。</li>
+    </ul>
+
+    <h2 id="start">启动练习</h2>
+    <p>练习册根目录的 <code>.env</code> 里配置 DeepSeek API Key：</p>
+    <pre><code>DEEPSEEK_API_KEY=sk-xxxx</code></pre>
+    <p>启动服务后终端会输出讲义链接，点击打开讲义，再点右下角 <strong>「问 Eino」</strong> 即可对话；侧边栏也支持点击 📎 上传、粘贴或拖拽图片：</p>
+    <pre><code>cd exercises/01-hello-chatmodel
+go run .
+
+# 终端输出：
+讲义入口（点击打开）：http://127.0.0.1:8080/</code></pre>
+
+    <h2 id="walkthrough">代码走读</h2>
+    <p>
+      在侧边栏发一句“用一句话介绍 Eino”，请求会依次经过下面这条路径：
+      浏览器把对话历史发给 <code>handleChat</code>，转成 Eino 的消息后交给 <code>Generate</code>，
+      模型返回一条回复，再被写回侧边栏。
+    </p>
+
+    <div class="diagram">
+      <div class="flow">
+        <div class="flow-node"><strong>浏览器侧边栏</strong><span class="sub">携带对话历史</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node accent"><strong>handleChat</strong><span class="sub">转成 Eino 消息</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node accent"><strong>Generate</strong><span class="sub">调用模型</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node"><strong>DeepSeek</strong><span class="sub">返回 assistant 消息</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node"><strong>侧边栏新气泡</strong><span class="sub">reply.Content</span></div>
+      </div>
+      <p class="diagram-caption">一次对话的完整路径。</p>
+    </div>
+
+    <h3>走读一：构造模型</h3>
+    <pre><code>func newChatModel(ctx context.Context, apiKey string) (model.BaseChatModel, error) {
+    if apiKey == "" {
+        return nil, errors.New("DEEPSEEK_API_KEY 为空")
+    }
+    cm, err := deepseek.NewChatModel(ctx, &amp;deepseek.ChatModelConfig{
+        APIKey:    apiKey,
+        Model:     "deepseek-chat", // 可换成 deepseek-reasoner 体验推理模型
+        Timeout:   60 * time.Second,
+        MaxTokens: 512,
+    })
+    if err != nil {
+        return nil, err
+    }
+    return cm, nil
+}</code></pre>
+
+    <p>
+      这段代码里第一次出现的是 <code>deepseek.NewChatModel</code> 和 <code>deepseek.ChatModelConfig</code>：
+      前者是 <code>eino-ext</code> 提供的 DeepSeek 模型构造函数，后者是它的配置对象——
+      <code>APIKey</code> 必填，<code>Model</code> 指定模型，<code>Timeout</code>、<code>MaxTokens</code> 按需设置。
+      返回的 <code>*deepseek.ChatModel</code> 实现了 Eino 的 <code>model.ToolCallingChatModel</code> 接口，
+      但它被放进了更基础的 <code>model.BaseChatModel</code> 里返回。
+    </p>
+    <p>
+      <code>model.BaseChatModel</code> 就是 <code>model.BaseModel[*schema.Message]</code> 的别名，是 Eino 对聊天模型的最小抽象，定义很短：
+    </p>
+    <pre><code>type BaseChatModel = BaseModel[*schema.Message]
+
+// 简化自 components/model 接口
+type BaseModel[M messageType] interface {
+    Generate(ctx context.Context, input []M, opts ...Option) (M, error)
+    Stream(ctx context.Context, input []M, opts ...Option) (*schema.StreamReader[M], error)
+}</code></pre>
+    <p>
+      接口只要求两个方法：<code>Generate</code> 阻塞到模型返回完整消息；<code>Stream</code> 返回流式读取器
+      <code>schema.StreamReader[*schema.Message]</code>，负责逐个产出 chunk（流式细节留到后续课程）。
+      这里返回接口而不是具体的 DeepSeek 类型，是为了让调用方不依赖某个模型实现——以后换成 OpenAI、Ark，
+      只需要改这一个构造函数。<code>ToolCallingChatModel</code> 则在 <code>BaseChatModel</code> 之上多了
+      <code>WithTools</code> 方法，工具课会用到。
+    </p>
+
+    <h3>走读二：一次对话</h3>
+    <pre><code>func handleChat(chatModel model.BaseChatModel) gin.HandlerFunc {
+    return func(c *gin.Context) {
+        var req chatRequest
+        if err := c.ShouldBindJSON(&amp;req); err != nil {
+            c.JSON(http.StatusBadRequest, errorResponse{Error: "请求体不是合法的 JSON"})
+            return
+        }
+
+        // 1. 把 JSON 里的 role / content 转成 Eino 消息
+        messages, err := toSchemaMessages(req.Messages)
+        if err != nil {
+            c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
+            return
+        }
+
+        // 2. 服务端补上 system 提示；对话历史由浏览器携带
+        messages = append([]*schema.Message{schema.SystemMessage(systemPrompt)}, messages...)
+
+        ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+        defer cancel()
+
+        // 3. 调用模型，阻塞直到拿到完整的 assistant 消息
+        reply, err := chatModel.Generate(ctx, messages)
+        if err != nil {
+            log.Printf("generate failed: %v", err)
+            c.JSON(http.StatusBadGateway, errorResponse{Error: "调用模型失败：" + err.Error()})
+            return
+        }
+
+        // 4. 读取回复文本
+        c.JSON(http.StatusOK, chatResponse{Reply: reply.Content})
+    }
+}</code></pre>
+
+    <p>
+      这段代码做四件事：解析请求 → 转成消息 → 调用模型 → 写回回复。浏览器发来的是一条 JSON，
+      <code>c.ShouldBindJSON(&amp;req)</code> 先把它解析成 Go 结构体，再交给 <code>toSchemaMessages</code>
+      转成 Eino 的消息切片 <code>[]*schema.Message</code>。
+    </p>
+    <p>
+      这里的 <code>schema.Message</code> 就是 Eino 里“一条对话消息”：请求里的 system / user 消息、模型的回复、工具结果，
+      用的都是同一种结构。它的 <code>Role</code> 字段是 <code>schema.RoleType</code>，取值有
+      <code>schema.System</code>、<code>schema.User</code>、<code>schema.Assistant</code>、<code>schema.Tool</code>；
+      <code>Content</code> 是文本内容。所以 <code>schema.SystemMessage</code>、<code>schema.UserMessage</code>、
+      <code>schema.AssistantMessage(content, toolCalls)</code> 都只是构造 <code>*schema.Message</code> 的便捷函数，
+      本质是设置 <code>Role</code> 和 <code>Content</code>：
+    </p>
+    <pre><code>schema.UserMessage("用一句话介绍 Eino")
+
+// 等价于：
+&amp;schema.Message{
+    Role:    schema.User,
+    Content: "用一句话介绍 Eino",
+}</code></pre>
+    <p>
+      <code>AssistantMessage</code> 的第二个参数是 <code>toolCalls</code>，本课传 <code>nil</code>，工具课再用。
+      <code>toSchemaMessages</code> 的核心逻辑就是按 <code>role</code> 的值选择对应的构造函数。
+      当 user 消息带有 <code>images</code> 字段时，它会改用 Eino 的多模态字段
+      <code>UserInputMultiContent</code> 组装文本片段和 <code>image_url</code> 片段；
+      图片请求由 <code>vision.go</code> 里的最小 <code>model.BaseChatModel</code> 适配器发送
+      （<code>eino-ext</code> 的 deepseek 组件 v0.1.7 目前会拒绝图片片段），
+      纯文本消息仍走原来的 DeepSeek ChatModel。
+      接着 <code>messages = append([]*schema.Message{schema.SystemMessage(systemPrompt)}, messages...)</code>
+      把 system 提示放到最前面——这个切片的顺序就是模型看到的上下文顺序。
+      user / assistant 历史由浏览器每次带上，所以服务端不需要保存会话。
+    </p>
+    <p>
+      消息准备好后，<code>chatModel.Generate(ctx, messages)</code> 把 <code>[]*schema.Message</code> 交给模型。
+      它是阻塞调用，等到完整回复后返回一条新的 <code>*schema.Message</code>。第一个参数是
+      <code>context.Context</code>，这里用 <code>context.WithTimeout</code> 限制最多等 60 秒；
+      后面还可以传调用期选项 <code>opts ...model.Option</code>，例如 <code>model.WithTemperature(0.2)</code>，
+      不需要就不传。
+    </p>
+    <p>
+      最后从回复里取出文本写出 JSON。回复还是刚才认识的 <code>schema.Message</code>，只是 <code>Role</code> 变成了
+      <code>schema.Assistant</code>；文本在 <code>reply.Content</code>，角色在 <code>reply.Role</code>。
+      如果模型换成 <code>deepseek-reasoner</code>，思考过程会单独放在 <code>reply.ReasoningContent</code>，
+      <code>Content</code> 仍是最终答案。
+    </p>
+    <div class="callout">
+      <strong>Web 层的两个对象：</strong>
+      <code>gin.HandlerFunc</code> 是 Gin 的处理器函数类型，<code>*gin.Context</code> 封装了一次请求和响应：
+      <code>c.ShouldBindJSON</code> 解析请求体，<code>c.JSON</code> 写 JSON 响应。
+      它们只负责搬运请求和响应，本课重点是 <code>[]*schema.Message</code> → <code>Generate</code> → <code>reply.Content</code>。
+    </div>
+
+    <h2 id="verify">运行与验证</h2>
+    <pre><code>go test -short ./...   # 只跑校验测试，不调用真实 API
+go test ./...          # 额外真实调用一次 DeepSeek（消耗少量 token）</code></pre>
+    <p>
+      也可以在侧边栏里直接提问，观察模型回复；修改代码后重启 <code>go run .</code> 再试。
+    </p>
+
+    <h2 id="next">下一课</h2>
+    <p><code>02-multi-turn</code>：深入消息角色与多轮上下文——理解 system / user / assistant / tool 四种消息各司其职。</p>
+
+    <nav class="pager">
+      <a href="index.html">← 课程目录</a>
+      <span>下一课：02 · 多轮对话（待建）</span>
+    </nav>
+  </main>
+
+  <footer>
+    学 Eino · 每课一个独立可运行的 Go 项目。运行命令统一为在练习目录内执行 <code>go run .</code> / <code>go test ./...</code>。
+  </footer>
+
+  <script src="chat.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

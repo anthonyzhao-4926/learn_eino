@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>学 Eino · 交互式练习册</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">学 <span>Eino</span></a>
+      <nav><span style="color: var(--muted)">Go LLM 应用开发框架</span></nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <span class="eyebrow">Eino Learning Workbook</span>
+      <h1>学 Eino</h1>
+      <p class="lead">
+        每一课 = 一页讲义 + 一个独立可运行的 Go 练习项目，直接调用真实 DeepSeek 模型。
+        读完就动手：启动服务后在讲义右侧边栏直接对话，跑通 <code>go test ./...</code> 才算掌握。
+      </p>
+    </div>
+
+    <h2 id="how">怎么用这本练习册</h2>
+    <div class="guide-grid">
+      <div class="guide-card">
+        <strong><span class="step-num">1</span>读</strong>
+        <p>打开当前课程的讲义页，跟着一次对话或一段代码走一遍，用到什么认识什么。</p>
+      </div>
+      <div class="guide-card">
+        <strong><span class="step-num">2</span>跑</strong>
+        <p>进入练习目录执行 <code>go run .</code>，点讲义右下角「问 Eino」，在侧边栏和真实模型对话。</p>
+      </div>
+      <div class="guide-card">
+        <strong><span class="step-num">3</span>改</strong>
+        <p>动手改一改配置或逻辑，用 <code>go test ./...</code> 验证，通过后再进下一课。</p>
+      </div>
+    </div>
+
+    <div class="callout">
+      <strong>练习项目约定：</strong>
+      每个练习目录都是一个独立 Go module，通过 <code>eino-ext</code> 接入真实 DeepSeek 模型
+      （Key 放在练习册根目录 <code>.env</code>，已 gitignore，只在服务端使用），并通过
+      <code>replace</code> 指向本地 <code>git_repo/eino</code> 源码，方便在 IDE 里直接跳转阅读框架实现。
+      Go 服务同时托管 <code>web/</code> 讲义和 <code>/api/chat</code> 接口：启动后点击终端输出的
+      <code>http://127.0.0.1:8080/</code> 即可打开讲义，点击右下角「问 Eino」直接对话。
+    </div>
+
+    <h2 id="lessons">课程列表</h2>
+    <div class="catalog" id="catalog">
+      <div class="catalog-head">
+        <span class="catalog-stats">5 个阶段 · 21 课 · 已开放 1 课</span>
+        <div class="catalog-tools">
+          <input class="catalog-search" id="lesson-search" type="search"
+                 placeholder="搜索课程…" aria-label="搜索课程" />
+          <button class="catalog-toggle-all" id="toggle-all" type="button">全部收起</button>
+        </div>
+      </div>
+
+      <details class="module" open>
+        <summary>
+          <span class="module-badge">阶段 1</span>
+          <span class="module-title">基础入门</span>
+          <span class="module-meta">1 / 4 已开放</span>
+          <span class="module-progress"><span style="width: 25%"></span></span>
+          <span class="chevron" aria-hidden="true">▶</span>
+        </summary>
+        <div class="syllabus-list">
+          <a class="lesson-row available" href="01-hello-chatmodel.html"
+             data-search="01 你好 chatmodel 真实 deepseek 对话 消息 generate">
+            <span class="lesson-num">01</span>
+            <span class="lesson-info">
+              <span class="lesson-title">你好，ChatModel</span>
+              <span class="lesson-desc">用真实 DeepSeek 跑通一次对话：准备消息 → 调用模型 → 读取回复。</span>
+            </span>
+            <span class="lesson-action">
+              <span class="lesson-status">可学习</span>
+              <span class="row-arrow" aria-hidden="true">→</span>
+            </span>
+          </a>
+          <div class="lesson-row placeholder" data-search="02 对话 消息 多轮 角色 历史 多模态 reasoningcontent multimodal system user assistant tool">
+            <span class="lesson-num">02</span>
+            <span class="lesson-info">
+              <span class="lesson-title">对话与消息</span>
+              <span class="lesson-desc">多轮对话与消息结构：角色、历史、多模态内容与 ReasoningContent。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+          <div class="lesson-row placeholder" data-search="03 chattemplate 模板 变量 提示词 messagesplaceholder prompt">
+            <span class="lesson-num">03</span>
+            <span class="lesson-info">
+              <span class="lesson-title">ChatTemplate</span>
+              <span class="lesson-desc">模板与变量注入，MessagesPlaceholder 与提示词组织。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+          <div class="lesson-row placeholder" data-search="04 流式 stream streamreader invoke collect chunk 合并 copy">
+            <span class="lesson-num">04</span>
+            <span class="lesson-info">
+              <span class="lesson-title">流式输出</span>
+              <span class="lesson-desc">Stream / Invoke / Collect 的取舍，StreamReader 读取、关闭与 chunk 合并。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+        </div>
+      </details>
+
+      <details class="module">
+        <summary>
+          <span class="module-badge">阶段 2</span>
+          <span class="module-title">组件与 RAG</span>
+          <span class="module-meta">0 / 4 已开放</span>
+          <span class="module-progress"><span style="width: 0%"></span></span>
+          <span class="chevron" aria-hidden="true">▶</span>
+        </summary>
+        <div class="syllabus-list">
+          <div class="lesson-row placeholder" data-search="05 tool 工具调用 basetool invokabletool infertool bindtools withtools toolcall">
+            <span class="lesson-num">05</span>
+            <span class="lesson-info">
+              <span class="lesson-title">Tool 与工具调用</span>
+              <span class="lesson-desc">BaseTool / InvokableTool，utils.InferTool，BindTools 与 WithTools。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+          <div class="lesson-row placeholder" data-search="06 model 组件 进阶 options toolcallingchatmodel agenticmodel agenticmessage 封装 retry failover">
+            <span class="lesson-num">06</span>
+            <span class="lesson-info">
+              <span class="lesson-title">Model 组件进阶</span>
+              <span class="lesson-desc">调用期选项、ToolCallingChatModel、AgenticModel 与模型封装。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+          <div class="lesson-row placeholder" data-search="07 embedding indexer document documentloader 分块 rag 向量">
+            <span class="lesson-num">07</span>
+            <span class="lesson-info">
+              <span class="lesson-title">Embedding、Indexer 与 Document</span>
+              <span class="lesson-desc">Document 结构、Embedding、Indexer、DocumentLoader 与分块。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+          <div class="lesson-row placeholder" data-search="08 retriever rag parent multiquery router 检索">
+            <span class="lesson-num">08</span>
+            <span class="lesson-info">
+              <span class="lesson-title">Retriever 与 RAG 管线</span>
+              <span class="lesson-desc">Retriever 接口，parent / multiquery / router 检索与 RAG 编排。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+        </div>
+      </details>
+
+      <details class="module">
+        <summary>
+          <span class="module-badge">阶段 3</span>
+          <span class="module-title">编排引擎 compose</span>
+          <span class="module-meta">0 / 6 已开放</span>
+          <span class="module-progress"><span style="width: 0%"></span></span>
+          <span class="chevron" aria-hidden="true">▶</span>
+        </summary>
+        <div class="syllabus-list">
+          <div class="lesson-row placeholder" data-search="09 graph compose 编排 节点 边 编译 lambda invoke stream">
+            <span class="lesson-num">09</span>
+            <span class="lesson-info">
+              <span class="lesson-title">Graph 编排入门</span>
+              <span class="lesson-desc">节点、边、编译与 Invoke / Stream，Lambda 节点。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+          <div class="lesson-row placeholder" data-search="10 chain workflow dag 编排 差异">
+            <span class="lesson-num">10</span>
+            <span class="lesson-info">
+              <span class="lesson-title">Chain、Workflow 与 DAG</span>
+              <span class="lesson-desc">三种编排 API 的差异、适用场景与组合方式。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+          <div class="lesson-row placeholder" data-search="11 branch state 分支 状态 路由 泛型">
+            <span class="lesson-num">11</span>
+            <span class="lesson-info">
+              <span class="lesson-title">Branch 与 State</span>
+              <span class="lesson-desc">条件分支路由，节点间状态读写与泛型状态。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+          <div class="lesson-row placeholder" data-search="12 图内流式 streamreader collect copy merge stream">
+            <span class="lesson-num">12</span>
+            <span class="lesson-info">
+              <span class="lesson-title">图内流式与 StreamReader</span>
+              <span class="lesson-desc">图内流式传递、Collect、Copy / Merge 与流式边界。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+          <div class="lesson-row placeholder" data-search="13 toolsnode react 工具 循环 flow agent">
+            <span class="lesson-num">13</span>
+            <span class="lesson-info">
+              <span class="lesson-title">ToolsNode 与 ReAct</span>
+              <span class="lesson-desc">把工具接入图，flow/agent/react 的 ReAct 循环。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+          <div class="lesson-row placeholder" data-search="14 子图 fieldmapping checkpoint 中断 恢复 嵌套 graph">
+            <span class="lesson-num">14</span>
+            <span class="lesson-info">
+              <span class="lesson-title">子图、FieldMapping 与 Checkpoint</span>
+              <span class="lesson-desc">嵌套子图、输入输出映射、checkpoint 与中断恢复。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+        </div>
+      </details>
+
+      <details class="module">
+        <summary>
+          <span class="module-badge">阶段 4</span>
+          <span class="module-title">智能体 ADK</span>
+          <span class="module-meta">0 / 5 已开放</span>
+          <span class="module-progress"><span style="width: 0%"></span></span>
+          <span class="chevron" aria-hidden="true">▶</span>
+        </summary>
+        <div class="syllabus-list">
+          <div class="lesson-row placeholder" data-search="15 adk chatmodelagent runner 智能体 事件流 回合">
+            <span class="lesson-num">15</span>
+            <span class="lesson-info">
+              <span class="lesson-title">ADK 入门：ChatModelAgent 与 Runner</span>
+              <span class="lesson-desc">智能体配置、Runner.Query 事件流与回合循环。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+          <div class="lesson-row placeholder" data-search="16 中间件 callbacks 回调 middleware summarization reduction 追踪">
+            <span class="lesson-num">16</span>
+            <span class="lesson-info">
+              <span class="lesson-title">中间件与 Callbacks</span>
+              <span class="lesson-desc">ADK 中间件机制（摘要、裁剪、技能等）与 callbacks、追踪。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+          <div class="lesson-row placeholder" data-search="17 interrupt resume 文件系统 filesystem plantask 中断 恢复 checkpoint 人在回路">
+            <span class="lesson-num">17</span>
+            <span class="lesson-info">
+              <span class="lesson-title">Interrupt / Resume 与文件系统</span>
+              <span class="lesson-desc">人在回路、中断恢复、filesystem / plantask 等上下文工具。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+          <div class="lesson-row placeholder" data-search="18 多智能体 multiagent supervisor deep planexecute 协作">
+            <span class="lesson-num">18</span>
+            <span class="lesson-info">
+              <span class="lesson-title">多智能体协作</span>
+              <span class="lesson-desc">supervisor、DeepAgent、plan-execute，Agent 作为工具与确定性转交。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+          <div class="lesson-row placeholder" data-search="19 adk 容错 retry failover 上下文 agentsmd 压缩">
+            <span class="lesson-num">19</span>
+            <span class="lesson-info">
+              <span class="lesson-title">ADK 进阶：容错与上下文工程</span>
+              <span class="lesson-desc">retry / failover ChatModel、上下文压缩与 agentsmd。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+        </div>
+      </details>
+
+      <details class="module">
+        <summary>
+          <span class="module-badge">阶段 5</span>
+          <span class="module-title">综合实战</span>
+          <span class="module-meta">0 / 2 已开放</span>
+          <span class="module-progress"><span style="width: 0%"></span></span>
+          <span class="chevron" aria-hidden="true">▶</span>
+        </summary>
+        <div class="syllabus-list">
+          <div class="lesson-row placeholder" data-search="20 项目 rag tools graph 实战">
+            <span class="lesson-num">20</span>
+            <span class="lesson-info">
+              <span class="lesson-title">端到端项目（一）：RAG + Tools + Graph</span>
+              <span class="lesson-desc">搭建可检索、可调工具的业务流程。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+          <div class="lesson-row placeholder" data-search="21 项目 agent 流式 中断恢复 观测 实战">
+            <span class="lesson-num">21</span>
+            <span class="lesson-info">
+              <span class="lesson-title">端到端项目（二）：Agent + 流式 + 中断恢复</span>
+              <span class="lesson-desc">接上 ADK、流式输出与人工确认，补齐观测。</span>
+            </span>
+            <span class="lesson-action"><span class="lesson-status">待建</span></span>
+          </div>
+        </div>
+      </details>
+
+      <div class="catalog-empty" id="catalog-empty">没有找到匹配的课程</div>
+    </div>
+
+    <h2 id="layout">目录结构</h2>
+    <pre><code>learn_eino/
+├── .env                           # DEEPSEEK_API_KEY（已 gitignore）
+├── .gitignore
+├── GUIDE.md                       # 后续课程编写指南
+├── web/                           # 静态 HTML 讲义（由 Go 服务一起托管）
+│   ├── index.html
+│   ├── 01-hello-chatmodel.html
+│   ├── style.css                  # 含侧边栏 .chat-* 样式
+│   ├── chat.js                    # 右侧对话侧边栏（所有讲义页共享）
+│   └── app.js                     # 语法高亮 + 代码块复制 + 目录筛选
+└── exercises/
+    └── 01-hello-chatmodel/        # 独立 Go 项目（托管讲义 + 提供 API）
+        ├── go.mod
+        ├── main.go                # 启动服务（托管讲义 + 调用 Eino）
+        ├── server.go              # 处理对话请求：转成 schema.Message → Generate
+        ├── vision.go              # 图片消息的最小 DeepSeek 适配器
+        ├── server_test.go
+        ├── vision_test.go
+        ├── main_test.go
+        └── README.md</code></pre>
+
+    <h2 id="start">快速开始</h2>
+    <pre><code># 1. 启动第一课的本地服务（同时托管讲义）
+cd exercises/01-hello-chatmodel
+go run .
+
+# 2. 终端会输出讲义链接 http://127.0.0.1:8080/，直接点击打开讲义，
+#    再点右下角「问 Eino」对话
+
+# 3. 跑测试（-short 只跑校验，不调用真实 API）
+go test -short ./...</code></pre>
+
+    <nav class="pager">
+      <span></span>
+      <a href="01-hello-chatmodel.html">开始第一课 →</a>
+    </nav>
+  </main>
+
+  <footer>
+    学 Eino · 专注“理解 + 会用”：概念用页面讲清楚，使用能力靠独立 Go 项目练出来。
+  </footer>
+
+  <script src="chat.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
