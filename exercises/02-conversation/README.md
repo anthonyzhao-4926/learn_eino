@@ -86,6 +86,62 @@ func buildMessages(in []chatMessage) ([]*schema.Message, error) {
 
 图片片段的结构是 `MessageInputPart{Type: "image_url", Image: &schema.MessageInputImage{...}}`，图片数据放在内嵌的 `MessagePartCommon`：`URL`（http(s) 链接）、`Base64Data` + `MIMEType`（内联图片）或 `FileID` 三选一，`Detail` 可取 `high` / `low` / `auto`。旧的 `MultiContent` 已废弃，新代码统一用 `UserInputMultiContent` / `AssistantGenMultiContent`。
 
+`toSchemaMessages` 里调用的 `buildImagePart` 负责把图片引用转成 `MessageInputPart`：
+
+```go
+func buildImagePart(raw string) (schema.MessageInputPart, error) {
+    raw = strings.TrimSpace(raw)
+    if raw == "" {
+        return schema.MessageInputPart{}, errors.New("图片为空")
+    }
+
+    lower := strings.ToLower(raw)
+    if strings.HasPrefix(lower, "data:") {
+        if len(raw) > maxImageDataURLBytes {
+            return schema.MessageInputPart{}, fmt.Errorf("图片过大（data URL 最多 %d MiB）", maxImageDataURLBytes>>20)
+        }
+        mimeType, base64Data, err := parseImageDataURL(raw)
+        if err != nil {
+            return schema.MessageInputPart{}, err
+        }
+        return schema.MessageInputPart{
+            Type: schema.ChatMessagePartTypeImageURL,
+            Image: &schema.MessageInputImage{
+                MessagePartCommon: schema.MessagePartCommon{
+                    Base64Data: &base64Data,
+                    MIMEType:   mimeType,
+                },
+                Detail: schema.ImageURLDetailAuto,
+            },
+        }, nil
+    }
+
+    if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+        if len(raw) > maxImageURLLength {
+            return schema.MessageInputPart{}, fmt.Errorf("图片链接过长（最多 %d 个字符）", maxImageURLLength)
+        }
+        u, err := url.Parse(raw)
+        if err != nil || u.Host == "" {
+            return schema.MessageInputPart{}, errors.New("图片链接不合法")
+        }
+        imageURL := raw
+        return schema.MessageInputPart{
+            Type: schema.ChatMessagePartTypeImageURL,
+            Image: &schema.MessageInputImage{
+                MessagePartCommon: schema.MessagePartCommon{
+                    URL: &imageURL,
+                },
+                Detail: schema.ImageURLDetailAuto,
+            },
+        }, nil
+    }
+
+    return schema.MessageInputPart{}, errors.New("图片格式不支持：只允许 data:image/(jpeg|png|gif|webp);base64,... 或 http(s) 链接")
+}
+```
+
+`parseImageDataURL` 继续拆解 `data:image/png;base64,...`：校验 MIME 类型、解码 base64 并返回规范化后的类型和数据。两条路径最终都构造出 `schema.MessageInputPart`，区别只是图片数据放在 `Base64Data` 还是 `URL`。
+
 消息切片的顺序就是模型看到的上下文顺序。每次请求由浏览器带上完整历史，模型没有跨请求记忆；服务端拒绝浏览器直接传 system / tool 角色。
 
 图片消息构造后由 `vision.go` 的最小视觉适配器发送给 DeepSeek（`eino-ext` 的 deepseek 组件 v0.1.7 只接受文本片段，会拒绝 `image_url`），纯文本仍走原来的 DeepSeek ChatModel。

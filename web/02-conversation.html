@@ -160,6 +160,65 @@ func toSchemaMessages(in []chatMessage) ([]*schema.Message, error) {
       负责把 data URL 拆成 <code>Base64Data</code> / <code>MIMEType</code>，把 http(s) 链接放进 <code>URL</code>。
     </p>
     <p>
+      <code>toSchemaMessages</code> 里调用的 <code>buildImagePart</code> 完整实现如下：
+      它按图片来源分成 data URL 和 http(s) 链接两条路径，分别填进 <code>MessagePartCommon</code> 的
+      <code>Base64Data</code> 或 <code>URL</code>，片段类型统一标成 <code>image_url</code>：
+    </p>
+    <pre><code>func buildImagePart(raw string) (schema.MessageInputPart, error) {
+    raw = strings.TrimSpace(raw)
+    if raw == "" {
+        return schema.MessageInputPart{}, errors.New("图片为空")
+    }
+
+    lower := strings.ToLower(raw)
+    if strings.HasPrefix(lower, "data:") {
+        if len(raw) > maxImageDataURLBytes {
+            return schema.MessageInputPart{}, fmt.Errorf("图片过大（data URL 最多 %d MiB）", maxImageDataURLBytes>>20)
+        }
+        mimeType, base64Data, err := parseImageDataURL(raw)
+        if err != nil {
+            return schema.MessageInputPart{}, err
+        }
+        return schema.MessageInputPart{
+            Type: schema.ChatMessagePartTypeImageURL,
+            Image: &amp;schema.MessageInputImage{
+                MessagePartCommon: schema.MessagePartCommon{
+                    Base64Data: &amp;base64Data,
+                    MIMEType:   mimeType,
+                },
+                Detail: schema.ImageURLDetailAuto,
+            },
+        }, nil
+    }
+
+    if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+        if len(raw) > maxImageURLLength {
+            return schema.MessageInputPart{}, fmt.Errorf("图片链接过长（最多 %d 个字符）", maxImageURLLength)
+        }
+        u, err := url.Parse(raw)
+        if err != nil || u.Host == "" {
+            return schema.MessageInputPart{}, errors.New("图片链接不合法")
+        }
+        imageURL := raw
+        return schema.MessageInputPart{
+            Type: schema.ChatMessagePartTypeImageURL,
+            Image: &amp;schema.MessageInputImage{
+                MessagePartCommon: schema.MessagePartCommon{
+                    URL: &amp;imageURL,
+                },
+                Detail: schema.ImageURLDetailAuto,
+            },
+        }, nil
+    }
+
+    return schema.MessageInputPart{}, errors.New("图片格式不支持：只允许 data:image/(jpeg|png|gif|webp);base64,... 或 http(s) 链接")
+}</code></pre>
+    <p>
+      <code>parseImageDataURL</code> 继续拆解 <code>data:image/png;base64,...</code>：校验 MIME 类型、
+      解码 base64 并返回规范化后的类型和数据；两条路径最后都构造出同样的
+      <code>schema.MessageInputPart</code>，区别只是图片数据放在 <code>Base64Data</code> 还是 <code>URL</code>。
+    </p>
+    <p>
       代码里的 <code>schema.AssistantMessage(content, nil)</code> 第二个参数是 <code>ToolCalls</code>，本课传
       <code>nil</code>；<code>ToolCallID</code> / <code>ToolName</code> 也只在工具消息里使用。消息切片里的顺序就是
       上下文顺序：每次请求都带上完整历史，模型才能“记得”上一轮说过什么。服务端拒绝浏览器直接传 system /
