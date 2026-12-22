@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>02 · 对话与消息 — 学 Eino</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">学 <span>Eino</span></a>
+      <nav>
+        <a href="index.html">课程目录</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <span class="eyebrow">Lesson 02</span>
+      <h1>对话与消息</h1>
+      <p class="lead">
+        把对话理解成一段有序的 <code>[]*schema.Message</code>：角色、多轮历史、多模态片段和
+        <code>ReasoningContent</code> 各放在哪个字段。本课用 <strong>deepseek-reasoner</strong>
+        跑通一次推理对话，并对照查看消息的构造结果。
+      </p>
+    </div>
+
+    <h2 id="goals">本课目标</h2>
+    <ul>
+      <li>能说清 <code>schema.Message</code> 中角色、文本、多模态片段和思考内容分别放在哪里。</li>
+      <li>能把 system 与多轮 user / assistant 历史组成上下文，交给模型继续对话。</li>
+      <li>能调用推理模型，并从回复里读出最终答案、思考过程和 token 用量。</li>
+    </ul>
+
+    <h2 id="start">启动练习</h2>
+    <p>练习册根目录的 <code>.env</code> 里配置 DeepSeek API Key：</p>
+    <pre><code>DEEPSEEK_API_KEY=sk-xxxx</code></pre>
+    <p>
+      启动服务后终端会输出讲义链接，点击打开讲义，再点右下角 <strong>「问 Eino」</strong> 进行多轮对话；
+      本课侧边栏默认开启 <strong>「推理模式」</strong>，会调用 <code>deepseek-reasoner</code> 并把思考过程显示在回复里，
+      点击侧边栏顶部的「推理模式」按钮即可切回普通 <code>deepseek-chat</code> 对话。
+    </p>
+    <pre><code>cd exercises/02-conversation
+go run .
+
+# 终端输出：
+讲义入口（点击打开）：http://127.0.0.1:8080/</code></pre>
+    <p>
+      本课还提供了三个用来观察消息的接口：<code>POST /api/messages</code> 只构造消息、不调用模型；
+      <code>GET /api/messages/example</code> 返回一组固定示例；<code>POST /api/reason</code>
+      用推理模型回答一次。后文会给出对应的 curl 示例。侧边栏的「推理模式」调用的就是 <code>/api/reason</code>，
+      关闭后走 <code>/api/chat</code>。
+    </p>
+
+    <h2 id="walkthrough">代码走读</h2>
+    <p>
+      模型没有跨请求的记忆：它每次看到的只是本次传入的消息切片。浏览器在侧边栏里保存整段对话历史，
+      每次把全部历史发给 <code>/api/chat</code>；服务端把它转成 <code>[]*schema.Message</code>，
+      在开头补上固定的 system 提示，再交给 <code>Generate</code>。下面是一条典型的多轮上下文：
+    </p>
+
+    <div class="diagram">
+      <div class="msg-strip">
+        <div class="msg-chip system">
+          <span class="tag-role">system</span>
+          <span>你是一个简洁、友好的助手……</span>
+        </div>
+        <div class="msg-chip user">
+          <span class="tag-role">user</span>
+          <span>记住：我最喜欢的颜色是青色。</span>
+        </div>
+        <div class="msg-chip assistant">
+          <span class="tag-role">assistant</span>
+          <span>好的，我记住了。</span>
+        </div>
+        <div class="msg-chip user">
+          <span class="tag-role">user</span>
+          <span>我最喜欢什么颜色？</span>
+        </div>
+      </div>
+      <p class="diagram-caption">消息切片按顺序排列，模型会把它当作一次完整的上下文来阅读。</p>
+    </div>
+
+    <h3>走读一：把对话历史构造为消息</h3>
+    <pre><code>func buildMessages(in []chatMessage) ([]*schema.Message, error) {
+    // 1. 把每条历史转成 Eino 消息。
+    messages, err := toSchemaMessages(in)
+    if err != nil {
+        return nil, err
+    }
+    // 2. system 提示固定放在最前面；后面的 user / assistant 保持原始顺序。
+    return append([]*schema.Message{schema.SystemMessage(systemPrompt)}, messages...), nil
+}
+
+func toSchemaMessages(in []chatMessage) ([]*schema.Message, error) {
+    if len(in) == 0 {
+        return nil, errors.New("messages 不能为空")
+    }
+    if len(in) > maxHistoryMessages {
+        return nil, fmt.Errorf("messages 过多（最多 %d 条）", maxHistoryMessages)
+    }
+
+    out := make([]*schema.Message, 0, len(in))
+    totalImages := 0
+    for i, m := range in {
+        content := strings.TrimSpace(m.Content)
+        switch m.Role {
+        case string(schema.User):
+            // user 消息：先检查图片数量，防止一次请求塞入过多图片。
+            if len(m.Images) > maxImagesPerMessage {
+                return nil, fmt.Errorf("messages[%d] 图片过多（最多 %d 张）", i, maxImagesPerMessage)
+            }
+            totalImages += len(m.Images)
+            if totalImages > maxTotalImages {
+                return nil, fmt.Errorf("图片总数过多（最多 %d 张）", maxTotalImages)
+            }
+
+            if len(m.Images) == 0 {
+                // 纯文本消息：直接交给 UserMessage 构造。
+                if content == "" {
+                    return nil, fmt.Errorf("messages[%d] 内容为空", i)
+                }
+                out = append(out, schema.UserMessage(content))
+                continue
+            }
+
+            // 多模态消息：文字片段排前面，图片片段按顺序追加到后面。
+            parts := make([]schema.MessageInputPart, 0, len(m.Images)+1)
+            if content != "" {
+                parts = append(parts, schema.MessageInputPart{
+                    Type: schema.ChatMessagePartTypeText,
+                    Text: content,
+                })
+            }
+            for j, raw := range m.Images {
+                part, err := buildImagePart(raw)
+                if err != nil {
+                    return nil, fmt.Errorf("messages[%d].images[%d] %s", i, j, err)
+                }
+                parts = append(parts, part)
+            }
+            out = append(out, &schema.Message{
+                Role:                  schema.User,
+                UserInputMultiContent: parts,
+            })
+        case string(schema.Assistant):
+            // assistant 历史只保留最终回答文本，图片和工具调用不在本课处理。
+            if len(m.Images) > 0 {
+                return nil, fmt.Errorf("messages[%d] assistant 消息不能携带图片", i)
+            }
+            if content == "" {
+                return nil, fmt.Errorf("messages[%d] 内容为空", i)
+            }
+            out = append(out, schema.AssistantMessage(content, nil))
+        default:
+            return nil, fmt.Errorf("messages[%d] 角色不支持: %q（只允许 user / assistant）", i, m.Role)
+        }
+    }
+    return out, nil
+}</code></pre>
+
+    <p>
+      这段代码做两件事：把浏览器里的 JSON 历史逐条转成 <code>*schema.Message</code>，再在切片最前面插入一条
+      system 消息。第 01 课已经认识 <code>schema.Message</code> 和三个构造函数；这里补齐它的其余关键字段。
+      <code>Role</code> 是 <code>schema.RoleType</code>，取值有 <code>schema.System</code>、
+      <code>schema.User</code>、<code>schema.Assistant</code>、<code>schema.Tool</code>：system 设定行为边界，
+      user 是用户输入，assistant 是模型回复，tool 留给工具结果（工具课再展开）。
+      <code>Content</code> 装纯文本；多模态内容不走 <code>Content</code>，而是走下面两个片段字段。
+    </p>
+    <p>
+      用户输入的多模态内容放在 <code>UserInputMultiContent []schema.MessageInputPart</code>：
+      每个 <code>MessageInputPart</code> 用 <code>Type</code> 区分片段种类——<code>text</code> 片段用
+      <code>Text</code>，<code>image_url</code> 片段用 <code>Image *schema.MessageInputImage</code>。
+      图片的地址、base64 数据和 MIME 类型收在 <code>MessagePartCommon</code> 里，按来源三选一：
+      <code>URL</code>（http(s) 链接）、<code>Base64Data</code> + <code>MIMEType</code>（内联图片）或
+      <code>FileID</code>；<code>Detail</code> 控制清晰度（<code>high</code> / <code>low</code> /
+      <code>auto</code>）。模型输出的多模态内容则有对应的 <code>AssistantGenMultiContent []schema.MessageOutputPart</code>；
+      旧的 <code>MultiContent</code> 字段已经废弃，新代码统一用这两个字段。本课的 <code>buildImagePart</code>
+      负责把 data URL 拆成 <code>Base64Data</code> / <code>MIMEType</code>，把 http(s) 链接放进 <code>URL</code>。
+    </p>
+    <p>
+      <code>toSchemaMessages</code> 里调用的 <code>buildImagePart</code> 完整实现如下：
+      它按图片来源分成 data URL 和 http(s) 链接两条路径，分别填进 <code>MessagePartCommon</code> 的
+      <code>Base64Data</code> 或 <code>URL</code>，片段类型统一标成 <code>image_url</code>：
+    </p>
+    <pre><code>func buildImagePart(raw string) (schema.MessageInputPart, error) {
+    raw = strings.TrimSpace(raw)
+    if raw == "" {
+        return schema.MessageInputPart{}, errors.New("图片为空")
+    }
+
+    lower := strings.ToLower(raw)
+    if strings.HasPrefix(lower, "data:") {
+        // 内联图片：data:image/...;base64,... 拆成 Base64Data + MIMEType。
+        if len(raw) > maxImageDataURLBytes {
+            return schema.MessageInputPart{}, fmt.Errorf("图片过大（data URL 最多 %d MiB）", maxImageDataURLBytes>>20)
+        }
+        mimeType, base64Data, err := parseImageDataURL(raw)
+        if err != nil {
+            return schema.MessageInputPart{}, err
+        }
+        return schema.MessageInputPart{
+            Type: schema.ChatMessagePartTypeImageURL,
+            Image: &amp;schema.MessageInputImage{
+                MessagePartCommon: schema.MessagePartCommon{
+                    Base64Data: &amp;base64Data,
+                    MIMEType:   mimeType,
+                },
+                Detail: schema.ImageURLDetailAuto,
+            },
+        }, nil
+    }
+
+    if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+        // 远程图片：只校验 URL 合法性，把链接原样放进 URL 字段。
+        if len(raw) > maxImageURLLength {
+            return schema.MessageInputPart{}, fmt.Errorf("图片链接过长（最多 %d 个字符）", maxImageURLLength)
+        }
+        u, err := url.Parse(raw)
+        if err != nil || u.Host == "" {
+            return schema.MessageInputPart{}, errors.New("图片链接不合法")
+        }
+        imageURL := raw
+        return schema.MessageInputPart{
+            Type: schema.ChatMessagePartTypeImageURL,
+            Image: &amp;schema.MessageInputImage{
+                MessagePartCommon: schema.MessagePartCommon{
+                    URL: &amp;imageURL,
+                },
+                Detail: schema.ImageURLDetailAuto,
+            },
+        }, nil
+    }
+
+    // 其他来源（本地路径、不支持的 scheme）直接拒绝。
+    return schema.MessageInputPart{}, errors.New("图片格式不支持：只允许 data:image/(jpeg|png|gif|webp);base64,... 或 http(s) 链接")
+}</code></pre>
+    <p>
+      <code>parseImageDataURL</code> 继续拆解 <code>data:image/png;base64,...</code>：校验 MIME 类型、
+      解码 base64 并返回规范化后的类型和数据；两条路径最后都构造出同样的
+      <code>schema.MessageInputPart</code>，区别只是图片数据放在 <code>Base64Data</code> 还是 <code>URL</code>。
+    </p>
+    <p>
+      代码里的 <code>schema.AssistantMessage(content, nil)</code> 第二个参数是 <code>ToolCalls</code>，本课传
+      <code>nil</code>；<code>ToolCallID</code> / <code>ToolName</code> 也只在工具消息里使用。消息切片里的顺序就是
+      上下文顺序：每次请求都带上完整历史，模型才能“记得”上一轮说过什么。服务端拒绝浏览器直接传 system /
+      tool 角色，system 固定由服务端补在最前面，避免前端改写系统提示。
+      另外，<strong>图片消息</strong>经过 <code>UserInputMultiContent</code> 构造后，会由 <code>vision.go</code>
+      的最小视觉适配器发给 DeepSeek（<code>eino-ext</code> 的 deepseek 组件目前只接受文本片段，第 01 课已经见过这个适配器）。
+    </p>
+    <p>
+      想直接看构造结果，可以启动服务后调用示例接口（它构造了 system、带文字+图片的 user、
+      带 <code>ReasoningContent</code> 的 assistant 和后续 user）：
+    </p>
+    <p>讲义里的 curl 代码块右上角带有 <strong>「执行」</strong> 按钮，服务启动后点击即可直接发送请求，并在代码块下方查看返回结果。</p>
+    <pre><code>curl -s http://127.0.0.1:8080/api/messages/example</code></pre>
+
+    <h3>走读二：调用推理模型，读取思考过程</h3>
+    <pre><code>func newReasoningModel(ctx context.Context, apiKey string) (model.BaseChatModel, error) {
+    if apiKey == "" {
+        return nil, errors.New("DEEPSEEK_API_KEY 为空：请在练习册根目录 .env 中配置，或先 export DEEPSEEK_API_KEY")
+    }
+
+    cm, err := deepseek.NewChatModel(ctx, &amp;deepseek.ChatModelConfig{
+        APIKey:    apiKey,
+        Model:     "deepseek-reasoner", // 推理模型：返回 Content + ReasoningContent
+        Timeout:   120 * time.Second,
+        MaxTokens: 2048, // 思考过程也占 token，预留更充足的上限
+    })
+    if err != nil {
+        return nil, err
+    }
+    return cm, nil
+}
+
+func handleReason(reasoner model.BaseChatModel) gin.HandlerFunc {
+    return func(c *gin.Context) {
+        // 1. 解析请求体；输入格式与 /api/chat 完全一致。
+        var req chatRequest
+        if err := c.ShouldBindJSON(&amp;req); err != nil {
+            c.JSON(http.StatusBadRequest, errorResponse{Error: "请求体不是合法的 JSON"})
+            return
+        }
+
+        // 2. 复用同一套消息构造逻辑，得到 system + 多轮历史。
+        messages, err := buildMessages(req.Messages)
+        if err != nil {
+            c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
+            return
+        }
+        // 本接口只演示推理模型的文本调用，图片消息留给 /api/messages 观察构造结果。
+        if hasImages(messages) {
+            c.JSON(http.StatusBadRequest, errorResponse{Error: "推理模型只演示文本消息；图片消息构造结果可用 /api/messages 查看"})
+            return
+        }
+
+        ctx, cancel := context.WithTimeout(c.Request.Context(), 120*time.Second)
+        defer cancel()
+
+        // 3. 调用推理模型：reply.Content 是最终答案，reply.ReasoningContent 是思考过程。
+        reply, err := reasoner.Generate(ctx, messages)
+        if err != nil {
+            c.JSON(http.StatusBadGateway, errorResponse{Error: "调用推理模型失败：" + err.Error()})
+            return
+        }
+
+        // 4. 把答案、思考过程和 token 用量一起返回给前端。
+        c.JSON(http.StatusOK, chatResponse{
+            Reply:            reply.Content,
+            ReasoningContent: reply.ReasoningContent,
+            Usage:            usageOf(reply),
+        })
+    }
+}</code></pre>
+
+    <p>
+      <code>newReasoningModel</code> 仍然是第 01 课认识的 <code>deepseek.NewChatModel</code> +
+      <code>deepseek.ChatModelConfig</code>，只是把 <code>Model</code> 换成 <code>deepseek-reasoner</code>。
+      推理模型会先生成一段思考内容，所以把 <code>MaxTokens</code> 放宽到 2048、<code>Timeout</code>
+      放宽到 120 秒；返回值依旧是 <code>model.BaseChatModel</code>，调用方不关心它是推理模型还是普通模型。
+    </p>
+    <p>
+      <code>handleReason</code> 先用刚认识的 <code>buildMessages</code> 把历史转成消息切片，再调用
+      <code>reasoner.Generate(ctx, messages)</code>——签名和普通模型的 <code>Generate</code> 完全一样。
+      区别在返回的 <code>*schema.Message</code> 上：<code>reply.Content</code> 是最终答案，
+      <code>reply.ReasoningContent</code> 是模型的思考过程；<code>reply.ResponseMeta</code> 里还有
+      <code>FinishReason</code> 和 <code>Usage *schema.TokenUsage</code>，后者包含
+      <code>PromptTokens</code>、<code>CompletionTokens</code>、<code>TotalTokens</code>。
+      <code>usageOf(reply)</code> 只是把这些用量取出来，方便 HTTP 响应一起返回。
+    </p>
+    <p>
+      所以 <code>POST /api/reason</code> 的响应长这样：<code>reply</code> 是最终答案，
+      <code>reasoning_content</code> 是思考过程，<code>usage</code> 是用量；三者都来自同一条 assistant 消息或它的
+      <code>ResponseMeta</code>。可以这样试一次：
+    </p>
+    <pre><code>curl -s http://127.0.0.1:8080/api/reason \
+  -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"9.11 和 9.9 哪个大？只回答结论。"}]}'</code></pre>
+    <p>
+      注意 <code>ReasoningContent</code> 是用来展示和调试的：下一轮对话只把 assistant 的
+      <code>Content</code> 作为历史发回去，不要把上一轮的 <code>reasoning_content</code> 再塞进请求。
+      侧边栏正是这样保存历史的；服务端返回的 <code>reasoning_content</code> 只用于本课演示。
+      普通的多轮对话走 <code>/api/chat</code>（<code>deepseek-chat</code>），两条路径共用同一份
+      <code>buildMessages</code> 和 <code>chatResponse</code>。
+    </p>
+    <div class="callout">
+      <strong>对照接口：</strong>
+      <code>POST /api/messages</code> 接收和 <code>/api/chat</code> 相同的
+      <code>{"messages":[...]}</code>，只返回 <code>buildMessages</code> 构造出的
+      <code>[]*schema.Message</code>，不消耗模型 token，适合用来观察请求究竟变成了什么。
+    </div>
+
+    <h2 id="verify">运行与验证</h2>
+    <pre><code>go test -short ./...   # 只跑校验测试，不调用真实 API
+go test ./...          # 额外真实调用多轮对话和 deepseek-reasoner（消耗少量 token）</code></pre>
+    <p>启动服务后也可以直接观察消息构造结果：</p>
+    <pre><code>curl -s http://127.0.0.1:8080/api/messages \
+  -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"你好"},{"role":"assistant","content":"你好！"}]}'</code></pre>
+    <p>
+      也可以在侧边栏里连续聊几轮，验证模型能记住前文；修改代码后重启 <code>go run .</code> 再试。
+    </p>
+
+    <h2 id="next">下一课</h2>
+    <p>
+      <code>03-chattemplate</code>：用 <code>ChatTemplate</code> 把系统提示、变量和消息历史拼装成消息切片，
+      认识 <code>prompt.FromMessages</code> 与 <code>MessagesPlaceholder</code>。
+    </p>
+
+    <nav class="pager">
+      <a href="01-hello-chatmodel.html">← 上一课</a>
+      <span>下一课：03 · ChatTemplate（待建）</span>
+    </nav>
+  </main>
+
+  <footer>
+    学 Eino · 每课一个独立可运行的 Go 项目。运行命令统一为在练习目录内执行 <code>go run .</code> / <code>go test ./...</code>。
+  </footer>
+
+  <script>window.EINO_ENABLE_REASONING = true;</script>
+  <script src="chat.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

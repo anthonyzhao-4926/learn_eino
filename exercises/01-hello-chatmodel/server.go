@@ -157,6 +157,8 @@ func buildImagePart(raw string) (schema.MessageInputPart, error) {
 	}
 
 	lower := strings.ToLower(raw)
+	// 内联图片：data:image/...;base64,... 拆成 Base64Data + MIMEType 两个字段，
+	// 而不是把整段 data URL 直接放进 URL。
 	if strings.HasPrefix(lower, "data:") {
 		if len(raw) > maxImageDataURLBytes {
 			return schema.MessageInputPart{}, fmt.Errorf("图片过大（data URL 最多 %d MiB）", maxImageDataURLBytes>>20)

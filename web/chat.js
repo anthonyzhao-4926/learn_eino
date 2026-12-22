@@ -14,6 +14,18 @@
       : ["http://127.0.0.1:8080/api/chat"];
   var activeEndpoint = candidates[0];
 
+  // 本课页面可通过 window.EINO_ENABLE_REASONING 开启「推理模式」：
+  // 改用 /api/reason 调用 deepseek-reasoner，并在回复里展示思考过程。
+  var REASONING_ENABLED = !!window.EINO_ENABLE_REASONING;
+  var REASONING_STORAGE_KEY = "eino-chat-reasoning";
+  var reasonCandidates = window.EINO_REASON_ENDPOINT
+    ? [window.EINO_REASON_ENDPOINT]
+    : candidates.map(function (url) {
+        return url.replace(/\/api\/chat\/?$/, "/api/reason");
+      });
+  var activeReasonEndpoint = reasonCandidates[0];
+  var reasoningEnabled = REASONING_ENABLED && loadReasoningPref();
+
   var STORAGE_KEY = "eino-chat-history";
   var MAX_IMAGES = 4;
   var MAX_IMAGE_DIMENSION = 1024;
@@ -22,6 +34,25 @@
   var pendingImages = [];
   var busy = false;
 
+  function loadReasoningPref() {
+    try {
+      var raw = sessionStorage.getItem(REASONING_STORAGE_KEY);
+      if (raw === "0") return false;
+      if (raw === "1") return true;
+    } catch (e) {
+      /* 隐私模式等场景下忽略存储失败 */
+    }
+    return true;
+  }
+
+  function saveReasoningPref() {
+    try {
+      sessionStorage.setItem(REASONING_STORAGE_KEY, reasoningEnabled ? "1" : "0");
+    } catch (e) {
+      /* 隐私模式等场景下忽略存储失败 */
+    }
+  }
+
   var host = document.createElement("div");
   host.innerHTML =
     '<button type="button" class="chat-fab" data-role="fab" aria-label="打开 Eino 对话侧边栏">' +
@@ -29,17 +60,20 @@
     "</button>" +
     '<aside class="chat-drawer" data-role="drawer" aria-label="Eino 对话" aria-hidden="true">' +
       '<div class="chat-head">' +
-        '<div class="chat-title"><strong>问问 Eino</strong><span>DeepSeek · 支持图片 · 非流式 Generate</span></div>' +
+        '<div class="chat-title"><strong>问问 Eino</strong><span data-role="subtitle">DeepSeek · 支持图片 · 非流式 Generate</span></div>' +
         '<div class="chat-head-actions">' +
+          '<button type="button" class="chat-icon-btn chat-reason-btn" data-role="reasoning"' + (REASONING_ENABLED ? "" : " hidden") + ' aria-pressed="false">推理模式</button>' +
           '<button type="button" class="chat-icon-btn" data-role="clear">清空</button>' +
           '<button type="button" class="chat-icon-btn chat-close" data-role="close" aria-label="关闭对话">×</button>' +
         "</div>" +
       "</div>" +
       '<div class="chat-body" data-role="body">' +
         '<div class="chat-empty" data-role="empty">' +
-          "<p>关于 Eino 的问题，可以在这里直接问，也可以粘贴或上传图片。</p>" +
-          '<p class="chat-empty-hint">支持 JPEG / PNG / GIF / WebP。对话由本地 Go 服务转给 DeepSeek；如果还没启动，请先在 ' +
-          "<code>exercises/01-hello-chatmodel</code> 执行 <code>go run .</code>。</p>" +
+          (REASONING_ENABLED
+            ? "<p>关于 Eino 的问题，可以在这里直接问；顶部「推理模式」可切换 deepseek-reasoner，并在回复里查看思考过程。</p>" +
+              '<p class="chat-empty-hint">推理模式默认开启且只演示文本消息；点击顶部「推理模式」可切回普通对话。</p>'
+            : "<p>关于 Eino 的问题，可以在这里直接问，也可以粘贴或上传图片。</p>" +
+              '<p class="chat-empty-hint">支持 JPEG / PNG / GIF / WebP。对话由本地 Go 服务转给 DeepSeek；如果还没启动，请先在当前课程的练习目录执行 <code>go run .</code>。</p>') +
         "</div>" +
       "</div>" +
       '<div class="chat-attachments" data-role="attachments" hidden></div>' +
@@ -65,9 +99,26 @@
   var sendBtn = host.querySelector('[data-role="send"]');
   var clearBtn = host.querySelector('[data-role="clear"]');
   var closeBtn = host.querySelector('[data-role="close"]');
+  var reasonBtn = host.querySelector('[data-role="reasoning"]');
+  var subtitle = host.querySelector('[data-role="subtitle"]');
   var foot = host.querySelector('[data-role="foot"]');
 
-  foot.textContent = "接口：" + activeEndpoint + " · API Key 只在服务端";
+  function updateReasonUI() {
+    if (REASONING_ENABLED) {
+      reasonBtn.classList.toggle("active", reasoningEnabled);
+      reasonBtn.setAttribute("aria-pressed", reasoningEnabled ? "true" : "false");
+      reasonBtn.title = reasoningEnabled
+        ? "当前使用 deepseek-reasoner 并展示思考过程，点击切回普通对话"
+        : "点击切换到 deepseek-reasoner 并展示思考过程";
+      subtitle.textContent = reasoningEnabled
+        ? "deepseek-reasoner · 展示思考过程"
+        : "deepseek-chat · 支持图片 · 非流式 Generate";
+    }
+    foot.textContent =
+      "接口：" + (reasoningEnabled ? activeReasonEndpoint : activeEndpoint) + " · API Key 只在服务端";
+  }
+
+  updateReasonUI();
 
   function isAllowedImageSrc(src) {
     return (
@@ -88,11 +139,14 @@
           if (!m || (m.role !== "user" && m.role !== "assistant")) return false;
           var content = typeof m.content === "string" ? m.content : "";
           var images = Array.isArray(m.images) ? m.images.filter(isAllowedImageSrc) : [];
+          var reasoning = typeof m.reasoning === "string" ? m.reasoning : "";
           if (m.role === "assistant") images = [];
-          if (!content.trim() && images.length === 0) return false;
+          if (!content.trim() && images.length === 0 && !reasoning.trim()) return false;
           m.content = content;
           if (images.length) m.images = images;
           else delete m.images;
+          if (m.role === "assistant" && reasoning.trim()) m.reasoning = reasoning;
+          else delete m.reasoning;
           return true;
         });
     } catch (e) {
@@ -114,7 +168,9 @@
         var m = trimmed[i];
         if (m && m.images && m.images.length) {
           if (keptImages) {
-            trimmed[i] = { role: m.role, content: m.content };
+            var trimmedMsg = { role: m.role, content: m.content };
+            if (m.reasoning) trimmedMsg.reasoning = m.reasoning;
+            trimmed[i] = trimmedMsg;
           } else {
             keptImages = true;
           }
@@ -130,7 +186,7 @@
     body.scrollTop = body.scrollHeight;
   }
 
-  function appendMessage(role, content, isError, images) {
+  function appendMessage(role, content, isError, images, reasoning) {
     empty.hidden = true;
     var row = document.createElement("div");
     row.className = "chat-msg " + (isError ? "error" : role);
@@ -154,6 +210,20 @@
         grid.appendChild(img);
       });
       bubble.appendChild(grid);
+    }
+    var reasonText = typeof reasoning === "string" ? reasoning.trim() : "";
+    if (!isError && reasonText) {
+      var details = document.createElement("details");
+      details.className = "chat-reasoning";
+      details.open = true;
+      var summary = document.createElement("summary");
+      summary.textContent = "思考过程";
+      var reasonBody = document.createElement("div");
+      reasonBody.className = "chat-reasoning-body";
+      reasonBody.textContent = reasonText;
+      details.appendChild(summary);
+      details.appendChild(reasonBody);
+      bubble.appendChild(details);
     }
     if (content) {
       var textEl = document.createElement("div");
@@ -361,24 +431,34 @@
     var lastErr = null;
     try {
       var res = null;
+      var endpoints = reasoningEnabled ? reasonCandidates : candidates;
+      var requestMessages = history.map(function (m) {
+        var out = { role: m.role, content: m.content };
+        if (m.images && m.images.length) out.images = m.images;
+        return out;
+      });
 
-      // 依次尝试候选接口：同源 /api/chat → http://127.0.0.1:8080/api/chat。
+      // 依次尝试候选接口：同源 /api/chat（或 /api/reason）→ http://127.0.0.1:8080/...
       // 同源返回 404/405 说明当前页面不是我们的 Go 服务（例如 IDE 预览服务器），换下一个。
-      for (var i = 0; i < candidates.length; i++) {
-        var candidate = candidates[i];
+      for (var i = 0; i < endpoints.length; i++) {
+        var candidate = endpoints[i];
         try {
           var attempt = await fetch(candidate, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ messages: history }),
+            body: JSON.stringify({ messages: requestMessages }),
           });
           if (attempt.status === 404 || attempt.status === 405) {
             lastErr = new Error("HTTP " + attempt.status);
             continue;
           }
           res = attempt;
-          activeEndpoint = candidate;
-          foot.textContent = "接口：" + activeEndpoint + " · API Key 只在服务端";
+          if (reasoningEnabled) {
+            activeReasonEndpoint = candidate;
+          } else {
+            activeEndpoint = candidate;
+          }
+          updateReasonUI();
           break;
         } catch (e) {
           lastErr = e;
@@ -389,8 +469,8 @@
         if (lastErr && /HTTP (404|405)/.test(lastErr.message)) {
           throw new Error(
             "没有找到可用的对话接口（已尝试：" +
-              candidates.join("、") +
-              "）。请先在 exercises/01-hello-chatmodel 目录执行 go run ."
+              endpoints.join("、") +
+              "）。请先在当前课程的练习目录执行 go run ."
           );
         }
         throw lastErr || new Error("无法连接到本地服务");
@@ -406,10 +486,13 @@
         throw new Error((data && data.error) || "请求失败：HTTP " + res.status);
       }
       var reply = (data && data.reply) || "";
+      var reasoning = (data && data.reasoning_content) || "";
       typing.remove();
-      history.push({ role: "assistant", content: reply });
+      var assistantMessage = { role: "assistant", content: reply };
+      if (reasoning) assistantMessage.reasoning = reasoning;
+      history.push(assistantMessage);
       saveHistory();
-      appendMessage("assistant", reply);
+      appendMessage("assistant", reply, false, undefined, reasoning);
     } catch (err) {
       typing.remove();
       var msg = String((err && err.message) || err);
@@ -417,8 +500,8 @@
       if (err instanceof TypeError || lastErr instanceof TypeError) {
         msg =
           "连接不上本地服务（已尝试：" +
-          candidates.join("、") +
-          "）。请先在 exercises/01-hello-chatmodel 目录执行 go run .";
+          (reasoningEnabled ? reasonCandidates : candidates).join("、") +
+          "）。请先在当前课程的练习目录执行 go run .";
       }
       appendMessage("error", msg, true);
     } finally {
@@ -442,11 +525,20 @@
 
   // 恢复上次在本标签页里的对话
   history.forEach(function (m) {
-    appendMessage(m.role, m.content, false, m.images);
+    appendMessage(m.role, m.content, false, m.images, m.reasoning);
   });
 
   fab.addEventListener("click", openDrawer);
   closeBtn.addEventListener("click", closeDrawer);
+  if (REASONING_ENABLED) {
+    reasonBtn.addEventListener("click", function () {
+      if (busy) return;
+      reasoningEnabled = !reasoningEnabled;
+      saveReasoningPref();
+      updateReasonUI();
+      input.focus();
+    });
+  }
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && drawer.classList.contains("open")) {
       closeDrawer();
@@ -510,6 +602,10 @@
     if (busy) return;
     var text = input.value.trim();
     if (!text && pendingImages.length === 0) return;
+    if (reasoningEnabled && pendingImages.length > 0) {
+      appendMessage("error", "推理模式只演示文本消息：请点击顶部「推理模式」切回普通对话后再发送图片。", true);
+      return;
+    }
     var images = pendingImages.map(function (item) {
       return item.dataUrl;
     });
