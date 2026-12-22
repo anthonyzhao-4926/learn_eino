@@ -80,10 +80,12 @@ go run .
 
     <h3>走读一：把对话历史构造为消息</h3>
     <pre><code>func buildMessages(in []chatMessage) ([]*schema.Message, error) {
+    // 1. 把每条历史转成 Eino 消息。
     messages, err := toSchemaMessages(in)
     if err != nil {
         return nil, err
     }
+    // 2. system 提示固定放在最前面；后面的 user / assistant 保持原始顺序。
     return append([]*schema.Message{schema.SystemMessage(systemPrompt)}, messages...), nil
 }
 
@@ -101,7 +103,17 @@ func toSchemaMessages(in []chatMessage) ([]*schema.Message, error) {
         content := strings.TrimSpace(m.Content)
         switch m.Role {
         case string(schema.User):
+            // user 消息：先检查图片数量，防止一次请求塞入过多图片。
+            if len(m.Images) > maxImagesPerMessage {
+                return nil, fmt.Errorf("messages[%d] 图片过多（最多 %d 张）", i, maxImagesPerMessage)
+            }
+            totalImages += len(m.Images)
+            if totalImages > maxTotalImages {
+                return nil, fmt.Errorf("图片总数过多（最多 %d 张）", maxTotalImages)
+            }
+
             if len(m.Images) == 0 {
+                // 纯文本消息：直接交给 UserMessage 构造。
                 if content == "" {
                     return nil, fmt.Errorf("messages[%d] 内容为空", i)
                 }
@@ -109,7 +121,7 @@ func toSchemaMessages(in []chatMessage) ([]*schema.Message, error) {
                 continue
             }
 
-            // 带图片的 user 消息：文本和图片都放进 UserInputMultiContent 片段。
+            // 多模态消息：文字片段排前面，图片片段按顺序追加到后面。
             parts := make([]schema.MessageInputPart, 0, len(m.Images)+1)
             if content != "" {
                 parts = append(parts, schema.MessageInputPart{
@@ -129,6 +141,10 @@ func toSchemaMessages(in []chatMessage) ([]*schema.Message, error) {
                 UserInputMultiContent: parts,
             })
         case string(schema.Assistant):
+            // assistant 历史只保留最终回答文本，图片和工具调用不在本课处理。
+            if len(m.Images) > 0 {
+                return nil, fmt.Errorf("messages[%d] assistant 消息不能携带图片", i)
+            }
             if content == "" {
                 return nil, fmt.Errorf("messages[%d] 内容为空", i)
             }
@@ -172,6 +188,7 @@ func toSchemaMessages(in []chatMessage) ([]*schema.Message, error) {
 
     lower := strings.ToLower(raw)
     if strings.HasPrefix(lower, "data:") {
+        // 内联图片：data:image/...;base64,... 拆成 Base64Data + MIMEType。
         if len(raw) > maxImageDataURLBytes {
             return schema.MessageInputPart{}, fmt.Errorf("图片过大（data URL 最多 %d MiB）", maxImageDataURLBytes>>20)
         }
@@ -192,6 +209,7 @@ func toSchemaMessages(in []chatMessage) ([]*schema.Message, error) {
     }
 
     if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+        // 远程图片：只校验 URL 合法性，把链接原样放进 URL 字段。
         if len(raw) > maxImageURLLength {
             return schema.MessageInputPart{}, fmt.Errorf("图片链接过长（最多 %d 个字符）", maxImageURLLength)
         }
@@ -211,6 +229,7 @@ func toSchemaMessages(in []chatMessage) ([]*schema.Message, error) {
         }, nil
     }
 
+    // 其他来源（本地路径、不支持的 scheme）直接拒绝。
     return schema.MessageInputPart{}, errors.New("图片格式不支持：只允许 data:image/(jpeg|png|gif|webp);base64,... 或 http(s) 链接")
 }</code></pre>
     <p>
@@ -241,9 +260,9 @@ func toSchemaMessages(in []chatMessage) ([]*schema.Message, error) {
 
     cm, err := deepseek.NewChatModel(ctx, &amp;deepseek.ChatModelConfig{
         APIKey:    apiKey,
-        Model:     "deepseek-reasoner",
+        Model:     "deepseek-reasoner", // 推理模型：返回 Content + ReasoningContent
         Timeout:   120 * time.Second,
-        MaxTokens: 2048,
+        MaxTokens: 2048, // 思考过程也占 token，预留更充足的上限
     })
     if err != nil {
         return nil, err
@@ -253,17 +272,20 @@ func toSchemaMessages(in []chatMessage) ([]*schema.Message, error) {
 
 func handleReason(reasoner model.BaseChatModel) gin.HandlerFunc {
     return func(c *gin.Context) {
+        // 1. 解析请求体；输入格式与 /api/chat 完全一致。
         var req chatRequest
         if err := c.ShouldBindJSON(&amp;req); err != nil {
             c.JSON(http.StatusBadRequest, errorResponse{Error: "请求体不是合法的 JSON"})
             return
         }
 
+        // 2. 复用同一套消息构造逻辑，得到 system + 多轮历史。
         messages, err := buildMessages(req.Messages)
         if err != nil {
             c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
             return
         }
+        // 本接口只演示推理模型的文本调用，图片消息留给 /api/messages 观察构造结果。
         if hasImages(messages) {
             c.JSON(http.StatusBadRequest, errorResponse{Error: "推理模型只演示文本消息；图片消息构造结果可用 /api/messages 查看"})
             return
@@ -272,12 +294,14 @@ func handleReason(reasoner model.BaseChatModel) gin.HandlerFunc {
         ctx, cancel := context.WithTimeout(c.Request.Context(), 120*time.Second)
         defer cancel()
 
+        // 3. 调用推理模型：reply.Content 是最终答案，reply.ReasoningContent 是思考过程。
         reply, err := reasoner.Generate(ctx, messages)
         if err != nil {
             c.JSON(http.StatusBadGateway, errorResponse{Error: "调用推理模型失败：" + err.Error()})
             return
         }
 
+        // 4. 把答案、思考过程和 token 用量一起返回给前端。
         c.JSON(http.StatusOK, chatResponse{
             Reply:            reply.Content,
             ReasoningContent: reply.ReasoningContent,

@@ -56,10 +56,12 @@ curl -s http://127.0.0.1:8080/api/reason \
 
 ```go
 func buildMessages(in []chatMessage) ([]*schema.Message, error) {
+    // 1. 把每条历史转成 Eino 消息。
     messages, err := toSchemaMessages(in)
     if err != nil {
         return nil, err
     }
+    // 2. system 提示固定放在最前面；后面的 user / assistant 保持原始顺序。
     return append([]*schema.Message{schema.SystemMessage(systemPrompt)}, messages...), nil
 }
 ```
@@ -97,6 +99,7 @@ func buildImagePart(raw string) (schema.MessageInputPart, error) {
 
     lower := strings.ToLower(raw)
     if strings.HasPrefix(lower, "data:") {
+        // 内联图片：data:image/...;base64,... 拆成 Base64Data + MIMEType。
         if len(raw) > maxImageDataURLBytes {
             return schema.MessageInputPart{}, fmt.Errorf("图片过大（data URL 最多 %d MiB）", maxImageDataURLBytes>>20)
         }
@@ -117,6 +120,7 @@ func buildImagePart(raw string) (schema.MessageInputPart, error) {
     }
 
     if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+        // 远程图片：只校验 URL 合法性，把链接原样放进 URL 字段。
         if len(raw) > maxImageURLLength {
             return schema.MessageInputPart{}, fmt.Errorf("图片链接过长（最多 %d 个字符）", maxImageURLLength)
         }
@@ -136,6 +140,7 @@ func buildImagePart(raw string) (schema.MessageInputPart, error) {
         }, nil
     }
 
+    // 其他来源（本地路径、不支持的 scheme）直接拒绝。
     return schema.MessageInputPart{}, errors.New("图片格式不支持：只允许 data:image/(jpeg|png|gif|webp);base64,... 或 http(s) 链接")
 }
 ```
@@ -158,9 +163,9 @@ func newReasoningModel(ctx context.Context, apiKey string) (model.BaseChatModel,
 
     cm, err := deepseek.NewChatModel(ctx, &deepseek.ChatModelConfig{
         APIKey:    apiKey,
-        Model:     "deepseek-reasoner",
+        Model:     "deepseek-reasoner", // 推理模型：返回 Content + ReasoningContent
         Timeout:   120 * time.Second,
-        MaxTokens: 2048,
+        MaxTokens: 2048, // 思考过程也占 token，预留更充足的上限
     })
     if err != nil {
         return nil, err

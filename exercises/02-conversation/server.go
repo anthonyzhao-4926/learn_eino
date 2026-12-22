@@ -13,14 +13,17 @@ import (
 // handleChat 处理 POST /api/chat：把对话历史转成 []*schema.Message 后调用多轮对话模型。
 func handleChat(chatModel model.BaseChatModel) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// 限制请求体大小，避免超大图片把服务拖慢。
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBodyBytes)
 
+		// 1. 解析浏览器传来的对话历史。
 		var req chatRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, errorResponse{Error: "请求体不是合法的 JSON"})
 			return
 		}
 
+		// 2. 转成 Eino 消息，并把 system 提示补在最前面。
 		messages, err := buildMessages(req.Messages)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
@@ -30,6 +33,7 @@ func handleChat(chatModel model.BaseChatModel) gin.HandlerFunc {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
 		defer cancel()
 
+		// 3. 阻塞调用模型，直到拿到完整的 assistant 消息。
 		reply, err := chatModel.Generate(ctx, messages)
 		if err != nil {
 			log.Printf("generate failed: %v", err)
@@ -37,6 +41,7 @@ func handleChat(chatModel model.BaseChatModel) gin.HandlerFunc {
 			return
 		}
 
+		// 4. 读取最终回答文本（以及可能出现的推理内容与用量）。
 		c.JSON(http.StatusOK, chatResponse{
 			Reply:            reply.Content,
 			ReasoningContent: reply.ReasoningContent,
@@ -55,6 +60,7 @@ func handleMessages() gin.HandlerFunc {
 			return
 		}
 
+		// 只是把请求转成 Eino 消息，方便观察字段，不会调用模型。
 		messages, err := buildMessages(req.Messages)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})

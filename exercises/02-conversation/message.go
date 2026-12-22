@@ -56,10 +56,12 @@ const (
 // buildMessages 把浏览器传来的对话历史转成模型输入：
 // 先转成 []*schema.Message，再把服务端固定的 system 提示放到最前面。
 func buildMessages(in []chatMessage) ([]*schema.Message, error) {
+	// 1. 把每条历史转成 Eino 消息。
 	messages, err := toSchemaMessages(in)
 	if err != nil {
 		return nil, err
 	}
+	// 2. system 提示固定放在最前面；后面的 user / assistant 保持原始顺序。
 	return append([]*schema.Message{schema.SystemMessage(systemPrompt)}, messages...), nil
 }
 
@@ -80,6 +82,7 @@ func toSchemaMessages(in []chatMessage) ([]*schema.Message, error) {
 		content := strings.TrimSpace(m.Content)
 		switch m.Role {
 		case string(schema.User):
+			// user 消息：先检查图片数量，防止一次请求塞入过多图片。
 			if len(m.Images) > maxImagesPerMessage {
 				return nil, fmt.Errorf("messages[%d] 图片过多（最多 %d 张）", i, maxImagesPerMessage)
 			}
@@ -89,6 +92,7 @@ func toSchemaMessages(in []chatMessage) ([]*schema.Message, error) {
 			}
 
 			if len(m.Images) == 0 {
+				// 纯文本消息：直接交给 UserMessage 构造。
 				if content == "" {
 					return nil, fmt.Errorf("messages[%d] 内容为空", i)
 				}
@@ -96,6 +100,7 @@ func toSchemaMessages(in []chatMessage) ([]*schema.Message, error) {
 				continue
 			}
 
+			// 多模态消息：文字片段排前面，图片片段按顺序追加到后面。
 			parts := make([]schema.MessageInputPart, 0, len(m.Images)+1)
 			if content != "" {
 				parts = append(parts, schema.MessageInputPart{
@@ -115,6 +120,7 @@ func toSchemaMessages(in []chatMessage) ([]*schema.Message, error) {
 				UserInputMultiContent: parts,
 			})
 		case string(schema.Assistant):
+			// assistant 历史只保留最终回答文本，图片和工具调用不在本课处理。
 			if len(m.Images) > 0 {
 				return nil, fmt.Errorf("messages[%d] assistant 消息不能携带图片", i)
 			}
@@ -139,6 +145,7 @@ func buildImagePart(raw string) (schema.MessageInputPart, error) {
 
 	lower := strings.ToLower(raw)
 	if strings.HasPrefix(lower, "data:") {
+		// 内联图片：data:image/...;base64,... 拆成 Base64Data + MIMEType。
 		if len(raw) > maxImageDataURLBytes {
 			return schema.MessageInputPart{}, fmt.Errorf("图片过大（data URL 最多 %d MiB）", maxImageDataURLBytes>>20)
 		}
@@ -159,6 +166,7 @@ func buildImagePart(raw string) (schema.MessageInputPart, error) {
 	}
 
 	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		// 远程图片：只校验 URL 合法性，把链接原样放进 URL 字段。
 		if len(raw) > maxImageURLLength {
 			return schema.MessageInputPart{}, fmt.Errorf("图片链接过长（最多 %d 个字符）", maxImageURLLength)
 		}
@@ -178,6 +186,7 @@ func buildImagePart(raw string) (schema.MessageInputPart, error) {
 		}, nil
 	}
 
+	// 其他来源（本地路径、不支持的 scheme）直接拒绝。
 	return schema.MessageInputPart{}, errors.New("图片格式不支持：只允许 data:image/(jpeg|png|gif|webp);base64,... 或 http(s) 链接")
 }
 
@@ -222,7 +231,9 @@ func parseImageDataURL(raw string) (mimeType, base64Data string, err error) {
 func buildExampleMessages() []*schema.Message {
 	imageURL := "https://example.com/demo.png"
 	return []*schema.Message{
+		// system：整个对话共享的行为说明。
 		schema.SystemMessage(systemPrompt),
+		// user：同时包含文字片段和图片片段。
 		{
 			Role: schema.User,
 			UserInputMultiContent: []schema.MessageInputPart{
@@ -236,11 +247,13 @@ func buildExampleMessages() []*schema.Message {
 				},
 			},
 		},
+		// assistant：Content 是最终答案，ReasoningContent 是思考过程。
 		{
 			Role:             schema.Assistant,
 			Content:          "红色。",
 			ReasoningContent: "图片主体是一个红色方块，所以回答红色。",
 		},
+		// 后续 user：多轮对话里的下一次提问。
 		schema.UserMessage("只回答一个颜色词。"),
 	}
 }

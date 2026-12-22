@@ -21,9 +21,9 @@ func newReasoningModel(ctx context.Context, apiKey string) (model.BaseChatModel,
 
 	cm, err := deepseek.NewChatModel(ctx, &deepseek.ChatModelConfig{
 		APIKey:    apiKey,
-		Model:     "deepseek-reasoner",
+		Model:     "deepseek-reasoner", // 推理模型：返回 Content + ReasoningContent
 		Timeout:   120 * time.Second,
-		MaxTokens: 2048,
+		MaxTokens: 2048, // 思考过程也占 token，预留更充足的上限
 	})
 	if err != nil {
 		return nil, err
@@ -35,17 +35,20 @@ func newReasoningModel(ctx context.Context, apiKey string) (model.BaseChatModel,
 // 把最终答案 Content、思考过程 ReasoningContent 和 token 用量一起返回。
 func handleReason(reasoner model.BaseChatModel) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// 1. 解析请求体；输入格式与 /api/chat 完全一致。
 		var req chatRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, errorResponse{Error: "请求体不是合法的 JSON"})
 			return
 		}
 
+		// 2. 复用同一套消息构造逻辑，得到 system + 多轮历史。
 		messages, err := buildMessages(req.Messages)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
 			return
 		}
+		// 本接口只演示推理模型的文本调用，图片消息留给 /api/messages 观察构造结果。
 		if hasImages(messages) {
 			c.JSON(http.StatusBadRequest, errorResponse{Error: "推理模型只演示文本消息；图片消息构造结果可用 /api/messages 查看"})
 			return
@@ -54,6 +57,7 @@ func handleReason(reasoner model.BaseChatModel) gin.HandlerFunc {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 120*time.Second)
 		defer cancel()
 
+		// 3. 调用推理模型：reply.Content 是最终答案，reply.ReasoningContent 是思考过程。
 		reply, err := reasoner.Generate(ctx, messages)
 		if err != nil {
 			log.Printf("reason generate failed: %v", err)
@@ -61,6 +65,7 @@ func handleReason(reasoner model.BaseChatModel) gin.HandlerFunc {
 			return
 		}
 
+		// 4. 把答案、思考过程和 token 用量一起返回给前端。
 		c.JSON(http.StatusOK, chatResponse{
 			Reply:            reply.Content,
 			ReasoningContent: reply.ReasoningContent,
