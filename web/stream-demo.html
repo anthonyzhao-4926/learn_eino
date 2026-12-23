@@ -44,7 +44,7 @@
       <strong>提示：</strong>
       先确认已经在 <code>exercises/04-streaming</code> 目录执行过 <code>go run .</code>；
       请求体与 <code>/api/chat</code> 相同，都是 <code>{"messages":[{"role":"user","content":"..."}]}</code>。
-      侧边栏仍走非流式的 <code>/api/chat</code>，本页只演示 <code>/api/stream</code> 的 SSE 效果。
+      讲义侧边栏也走 <code>/api/stream</code> 并逐块显示回复；本页额外展示 chunk 数量、耗时和 token 用量。
     </div>
 
     <p>

@@ -39,9 +39,8 @@
     <pre><code>DEEPSEEK_API_KEY=sk-xxxx</code></pre>
     <p>
       启动服务后终端会输出讲义链接，点击打开讲义，再点右下角 <strong>「问 Eino」</strong> 即可对话；
-      侧边栏走的是非流式的 <code>POST /api/chat</code>（<code>Generate</code>）。本课的流式接口是
-      <code>POST /api/stream</code>，另外提供一个 <a href="stream-demo.html">流式演示页</a>，
-      可以边收 SSE 事件边看文字逐块出现。
+      本课侧边栏直接走流式接口 <code>POST /api/stream</code>（SSE），回复会在气泡里逐块显示。
+      另外还提供一个 <a href="stream-demo.html">流式演示页</a>，可以观察原始 chunk 数量、耗时和 token 用量。
     </p>
     <pre><code>cd exercises/04-streaming
 go run .
@@ -260,8 +259,8 @@ func writeSSE(w io.Writer, flusher http.Flusher, event streamEvent) error {
     <p>
       <a href="stream-demo.html">流式演示页</a>用原生 <code>fetch</code> 读取 <code>res.body</code>，
       按空行切分 SSE 事件并解析其中的 JSON，把每个 <code>delta</code> 追加到页面上；最后一屏会显示 chunk 数量、
-      耗时和 token 用量。服务端还保留了 <code>POST /api/chat</code> 供共享侧边栏使用，它调用
-      <code>Generate</code>，返回和之前一样的单个 <code>{"reply":"..."}</code>，方便直接对比阻塞与流式两种接口。
+      耗时和 token 用量。服务端还保留了 <code>POST /api/chat</code> 作为阻塞式 <code>Generate</code>
+      的对照接口，它返回单个 <code>{"reply":"..."}</code>，方便直接对比阻塞与流式两种调用方式。
     </p>
 
     <h4>补充：把多条流合成一条</h4>
@@ -322,8 +321,8 @@ go test ./...          # 额外真实调用 DeepSeek，验证流式读取与 chu
 # 浏览器打开（先启动服务）：
 http://127.0.0.1:8080/stream-demo.html</code></pre>
     <p>
-      在讲义页打开侧边栏仍然可以正常对话：它走 <code>/api/chat</code>；想观察流式效果时，打开演示页或执行上面的
-      <code>curl -N</code> 命令。
+      在讲义页打开侧边栏即可看到回复逐块出现：它走 <code>/api/stream</code>；想观察原始 SSE 事件、
+      chunk 数量或 token 用量时，打开演示页或执行上面的 <code>curl -N</code> 命令。
     </p>
 
     <h2 id="next">下一课</h2>
@@ -343,6 +342,7 @@ http://127.0.0.1:8080/stream-demo.html</code></pre>
     学 Eino · 每课一个独立可运行的 Go 项目。运行命令统一为在练习目录内执行 <code>go run .</code> / <code>go test ./...</code>。
   </footer>
 
+  <script>window.EINO_CHAT_STREAMING = true;</script>
   <script src="chat.js"></script>
   <script src="app.js"></script>
 </body>

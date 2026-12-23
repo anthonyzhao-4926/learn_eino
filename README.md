@@ -74,7 +74,7 @@ learn_eino/
    ```
 
    在讲义页点击右下角「问 Eino」，即可在侧边栏和真实模型对话。
-   第 04 课提供流式接口 `POST /api/stream`（SSE）和演示页 `/stream-demo.html`，
+   第 04 课侧边栏走流式接口 `POST /api/stream`（SSE），回复会逐块显示；另外提供演示页 `/stream-demo.html`，
    还可以通过 `GET /api/stream/merge-demo` 观察 `MergeStreamReaders` 合并两段流的结果。
 
 > 说明：练习项目的 `go.mod` 通过 `replace` 指向本地 Eino 源码，方便在 IDE 中跳转阅读框架实现；

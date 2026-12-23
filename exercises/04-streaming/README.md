@@ -19,7 +19,8 @@ cd exercises/04-streaming
 go run .
 ```
 
-终端会输出讲义链接，点击打开讲义，再点右下角「问 Eino」即可对话（走非流式的 `POST /api/chat`）。
+终端会输出讲义链接，点击打开讲义，再点右下角「问 Eino」即可对话；本课侧边栏走流式接口 `POST /api/stream`，
+回复会在气泡里逐块显示。
 
 本课还提供一个流式演示页：启动服务后打开 `http://127.0.0.1:8080/stream-demo.html`，
 可以边收 SSE 事件边看回复逐块出现。
@@ -28,8 +29,8 @@ go run .
 
 | 接口 | 作用 |
 |---|---|
-| `POST /api/chat` | 阻塞式 `Generate`，供共享侧边栏调用 |
-| `POST /api/stream` | 调用 `Stream`，通过 SSE 逐块推送 chunk，最后推送合并结果 |
+| `POST /api/chat` | 阻塞式 `Generate`，作为流式接口的对照 |
+| `POST /api/stream` | 调用 `Stream`，通过 SSE 逐块推送 chunk，最后推送合并结果（侧边栏使用） |
 | `GET /api/stream/merge-demo` | 不调用模型，用两段数组流演示 `MergeStreamReaders` |
 
 请求体格式与第 01–03 课一致：
@@ -135,7 +136,8 @@ _ = writeSSE(c.Writer, flusher, streamEvent{
 ```
 
 - 事件格式为 `data: {...}\n\n`，每次写完调用 `Flush`，浏览器才能逐块收到。
-- `stream-demo.html` 用原生 `fetch` 读取 `res.body`，按空行解析 SSE 事件，把 `delta` 追加到页面。
+- `stream-demo.html` 用原生 `fetch` 读取 `res.body`，按空行解析 SSE 事件，把 `delta` 追加到页面；
+  讲义侧边栏 `chat.js` 在 `window.EINO_CHAT_STREAMING = true` 时也用同样方式边收边更新气泡。
 - `POST /api/chat` 保留阻塞式 `Generate`，便于与流式接口对照。
 
 ### 补充：合并多条流

@@ -517,6 +517,12 @@ footer {
   white-space: pre-wrap;
   word-break: break-word;
 }
+.chat-text.streaming::after {
+  content: "▍";
+  margin-left: 1px;
+  color: var(--accent);
+  animation: chat-blink 1s steps(1) infinite;
+}
 .chat-msg.assistant .chat-bubble {
   background: #fff;
   border: 1px solid var(--border);

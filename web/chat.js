@@ -3,15 +3,18 @@
 (function () {
   "use strict";
 
-  // 讲义由 Go 服务托管时（http://127.0.0.1:8080/）优先走同源 /api/chat，改端口也能用；
+  // 讲义由 Go 服务托管时（http://127.0.0.1:8080/）优先走同源接口，改端口也能用；
   // 若讲义是从 file:// 或 IDE 预览/静态服务器打开的，同源请求会 404/405 或失败，
-  // 就自动回退到 http://127.0.0.1:8080/api/chat。
+  // 就自动回退到 http://127.0.0.1:8080/...。
   // 需要固定地址时可在页面里预先设置 window.EINO_CHAT_ENDPOINT。
+  // 页面还可通过 window.EINO_CHAT_STREAMING 切换成流式接口 /api/stream（SSE）。
+  var STREAMING_ENABLED = !!window.EINO_CHAT_STREAMING;
+  var defaultChatPath = STREAMING_ENABLED ? "/api/stream" : "/api/chat";
   var candidates = window.EINO_CHAT_ENDPOINT
     ? [window.EINO_CHAT_ENDPOINT]
     : /^https?:$/.test(location.protocol)
-      ? ["/api/chat", "http://127.0.0.1:8080/api/chat"]
-      : ["http://127.0.0.1:8080/api/chat"];
+      ? [defaultChatPath, "http://127.0.0.1:8080" + defaultChatPath]
+      : ["http://127.0.0.1:8080" + defaultChatPath];
   var activeEndpoint = candidates[0];
 
   // 本课页面可通过 window.EINO_ENABLE_REASONING 开启「推理模式」：
@@ -21,7 +24,7 @@
   var reasonCandidates = window.EINO_REASON_ENDPOINT
     ? [window.EINO_REASON_ENDPOINT]
     : candidates.map(function (url) {
-        return url.replace(/\/api\/chat\/?$/, "/api/reason");
+        return url.replace(/\/api\/(?:chat|stream)\/?$/, "/api/reason");
       });
   var activeReasonEndpoint = reasonCandidates[0];
   var reasoningEnabled = REASONING_ENABLED && loadReasoningPref();
@@ -72,8 +75,11 @@
           (REASONING_ENABLED
             ? "<p>关于 Eino 的问题，可以在这里直接问；顶部「推理模式」可切换 deepseek-reasoner，并在回复里查看思考过程。</p>" +
               '<p class="chat-empty-hint">推理模式默认开启且只演示文本消息；点击顶部「推理模式」可切回普通对话。</p>'
-            : "<p>关于 Eino 的问题，可以在这里直接问，也可以粘贴或上传图片。</p>" +
-              '<p class="chat-empty-hint">支持 JPEG / PNG / GIF / WebP。对话由本地 Go 服务转给 DeepSeek；如果还没启动，请先在当前课程的练习目录执行 <code>go run .</code>。</p>') +
+            : STREAMING_ENABLED
+              ? "<p>关于 Eino 的问题，可以在这里直接问。</p>" +
+                '<p class="chat-empty-hint">本课侧边栏走 <code>POST /api/stream</code>，回复会通过 SSE 逐块显示；如果还没启动，请先在当前课程的练习目录执行 <code>go run .</code>。</p>'
+              : "<p>关于 Eino 的问题，可以在这里直接问，也可以粘贴或上传图片。</p>" +
+                '<p class="chat-empty-hint">支持 JPEG / PNG / GIF / WebP。对话由本地 Go 服务转给 DeepSeek；如果还没启动，请先在当前课程的练习目录执行 <code>go run .</code>。</p>') +
         "</div>" +
       "</div>" +
       '<div class="chat-attachments" data-role="attachments" hidden></div>' +
@@ -112,7 +118,13 @@
         : "点击切换到 deepseek-reasoner 并展示思考过程";
       subtitle.textContent = reasoningEnabled
         ? "deepseek-reasoner · 展示思考过程"
-        : "deepseek-chat · 支持图片 · 非流式 Generate";
+        : STREAMING_ENABLED
+          ? "deepseek-chat · 流式 Stream · SSE"
+          : "deepseek-chat · 支持图片 · 非流式 Generate";
+    } else if (STREAMING_ENABLED) {
+      subtitle.textContent = "deepseek-chat · 流式 Stream · SSE";
+      attachBtn.hidden = true;
+      input.placeholder = "输入问题，Enter 发送，Shift+Enter 换行";
     }
     foot.textContent =
       "接口：" + (reasoningEnabled ? activeReasonEndpoint : activeEndpoint) + " · API Key 只在服务端";
@@ -264,6 +276,64 @@
     return row;
   }
 
+  // 解析一段 SSE 事件，onEvent 返回 true 时停止继续读取。
+  function handleSSEBlock(raw, onEvent) {
+    var lines = raw.split("\n");
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (line.indexOf("data:") !== 0) continue;
+      var payload = line.slice(5).trim();
+      if (!payload) continue;
+      var event = JSON.parse(payload);
+      if (onEvent(event) === true) return true;
+    }
+    return false;
+  }
+
+  // 读取 fetch 的响应体，边收边解析 SSE 事件。
+  async function consumeSSE(res, onEvent) {
+    if (!res.body || !res.body.getReader) {
+      var text = await res.text();
+      var blocks = text.split("\n\n");
+      for (var i = 0; i < blocks.length; i++) {
+        if (handleSSEBlock(blocks[i], onEvent)) break;
+      }
+      return;
+    }
+
+    var reader = res.body.getReader();
+    var decoder = new TextDecoder();
+    var buffer = "";
+    var stopped = false;
+    try {
+      while (!stopped) {
+        var part = await reader.read();
+        if (part.done) break;
+        buffer += decoder.decode(part.value, { stream: true });
+        var boundary;
+        while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+          var raw = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          if (handleSSEBlock(raw, onEvent)) {
+            stopped = true;
+            break;
+          }
+        }
+      }
+      if (!stopped) {
+        buffer += decoder.decode();
+        if (buffer.trim()) handleSSEBlock(buffer, onEvent);
+      }
+    } finally {
+      try {
+        var cancelPromise = reader.cancel();
+        if (cancelPromise && cancelPromise.catch) cancelPromise.catch(function () {});
+      } catch (e) {
+        /* 忽略取消读取失败 */
+      }
+    }
+  }
+
   function setBusy(value) {
     busy = value;
     sendBtn.disabled = value;
@@ -271,7 +341,9 @@
     fileInput.disabled = value;
     input.placeholder = value
       ? "正在等待回复…"
-      : "输入问题或粘贴图片，Enter 发送，Shift+Enter 换行";
+      : STREAMING_ENABLED && !reasoningEnabled
+        ? "输入问题，Enter 发送，Shift+Enter 换行"
+        : "输入问题或粘贴图片，Enter 发送，Shift+Enter 换行";
   }
 
   function autoResize() {
@@ -382,6 +454,10 @@
 
   async function addFiles(files) {
     if (busy) return;
+    if (STREAMING_ENABLED) {
+      appendMessage("error", "本课流式接口只演示文本消息，不支持图片。", true);
+      return;
+    }
     var list = Array.prototype.slice.call(files || []).filter(function (file) {
       return file && /^image\//i.test(file.type || "");
     });
@@ -476,23 +552,68 @@
         throw lastErr || new Error("无法连接到本地服务");
       }
 
-      var data = null;
-      try {
-        data = await res.json();
-      } catch (e) {
-        /* 非 JSON 响应，下面按 HTTP 状态报错 */
+      var reply = "";
+      var reasoning = "";
+      var contentType = res.headers.get("Content-Type") || "";
+      var isSSE = STREAMING_ENABLED && !reasoningEnabled && contentType.indexOf("text/event-stream") !== -1;
+      if (isSSE) {
+        var streamedReply = "";
+        var streamTextEl = null;
+        var streamFailed = null;
+        try {
+          await consumeSSE(res, function (event) {
+            if (event.error) {
+              throw new Error(event.error);
+            }
+            if (event.delta) {
+              if (!streamTextEl) {
+                typing.remove();
+                var streamRow = appendMessage("assistant", "", false);
+                var streamBubble = streamRow.querySelector(".chat-bubble");
+                streamTextEl = document.createElement("div");
+                streamTextEl.className = "chat-text streaming";
+                streamBubble.appendChild(streamTextEl);
+              }
+              streamedReply += event.delta;
+              streamTextEl.textContent = streamedReply;
+              scrollToBottom();
+            }
+            if (event.done) {
+              if (event.reply) streamedReply = event.reply;
+              return true;
+            }
+            return false;
+          });
+        } catch (streamErr) {
+          streamFailed = streamErr;
+        }
+        if (streamTextEl) streamTextEl.classList.remove("streaming");
+        if (streamFailed) throw streamFailed;
+        if (!streamTextEl && streamedReply) {
+          typing.remove();
+          appendMessage("assistant", streamedReply, false);
+        }
+        typing.remove();
+        reply = streamedReply;
+      } else {
+        var data = null;
+        try {
+          data = await res.json();
+        } catch (e) {
+          /* 非 JSON 响应，下面按 HTTP 状态报错 */
+        }
+        if (!res.ok) {
+          throw new Error((data && data.error) || "请求失败：HTTP " + res.status);
+        }
+        reply = (data && data.reply) || "";
+        reasoning = (data && data.reasoning_content) || "";
+        typing.remove();
+        appendMessage("assistant", reply, false, undefined, reasoning);
       }
-      if (!res.ok) {
-        throw new Error((data && data.error) || "请求失败：HTTP " + res.status);
-      }
-      var reply = (data && data.reply) || "";
-      var reasoning = (data && data.reasoning_content) || "";
-      typing.remove();
       var assistantMessage = { role: "assistant", content: reply };
       if (reasoning) assistantMessage.reasoning = reasoning;
       history.push(assistantMessage);
       saveHistory();
-      appendMessage("assistant", reply, false, undefined, reasoning);
     } catch (err) {
       typing.remove();
       var msg = String((err && err.message) || err);
@@ -604,6 +725,10 @@
     if (!text && pendingImages.length === 0) return;
     if (reasoningEnabled && pendingImages.length > 0) {
       appendMessage("error", "推理模式只演示文本消息：请点击顶部「推理模式」切回普通对话后再发送图片。", true);
+      return;
+    }
+    if (STREAMING_ENABLED && pendingImages.length > 0) {
+      appendMessage("error", "本课流式接口只演示文本消息，不支持图片。", true);
       return;
     }
     var images = pendingImages.map(function (item) {
