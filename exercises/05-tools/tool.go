@@ -87,18 +87,20 @@ type toolRunResult struct {
 
 // runWithTools 跑完一次工具调用闭环：
 // 模型请求工具 → 本地执行 → 把结果作为 ToolMessage 回填 → 再次调用模型，直到没有新的 ToolCalls。
+// opts 会透传给每一轮 Generate，例如调用期传入 model.WithTools(toolInfos)。
 func runWithTools(
 	ctx context.Context,
 	chatModel model.BaseChatModel,
 	tools map[string]tool.InvokableTool,
 	messages []*schema.Message,
+	opts ...model.Option,
 ) (*toolRunResult, error) {
 	// 复制一份历史，避免向调用方传入的切片追加时产生意外共享。
 	messages = append([]*schema.Message(nil), messages...)
 	var traces []toolCallTrace
 
 	for round := 1; round <= maxToolRounds; round++ {
-		reply, err := chatModel.Generate(ctx, messages)
+		reply, err := chatModel.Generate(ctx, messages, opts...)
 		if err != nil {
 			return nil, fmt.Errorf("调用模型失败: %w", err)
 		}

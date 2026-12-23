@@ -173,6 +173,46 @@ func TestRunWithToolsHandlesMultipleCalls(t *testing.T) {
 	}
 }
 
+func TestRunWithToolsPassesCallTimeToolsOption(t *testing.T) {
+	calcTool, err := newCalculatorTool()
+	if err != nil {
+		t.Fatalf("newCalculatorTool() error = %v", err)
+	}
+	info, err := calcTool.Info(context.Background())
+	if err != nil {
+		t.Fatalf("Info() error = %v", err)
+	}
+	tools := map[string]tool.InvokableTool{"calculator": calcTool}
+	stub := &stubChatModel{replies: []*schema.Message{
+		schema.AssistantMessage("好的。", nil),
+	}}
+
+	// 不在模型实例上绑定工具，而是通过调用期选项 model.WithTools 传入。
+	_, err = runWithTools(
+		context.Background(),
+		stub,
+		tools,
+		[]*schema.Message{schema.UserMessage("你好")},
+		model.WithTools([]*schema.ToolInfo{info}),
+	)
+	if err != nil {
+		t.Fatalf("runWithTools() error = %v", err)
+	}
+	if len(stub.gotOpts) != 1 {
+		t.Fatalf("recorded options = %d, want 1 Generate call", len(stub.gotOpts))
+	}
+	common := model.GetCommonOptions(nil, stub.gotOpts[0]...)
+	if len(common.Tools) != 1 || common.Tools[0].Name != "calculator" {
+		t.Fatalf("call-time options.Tools = %+v, want calculator", common.Tools)
+	}
+
+	// model.WithTools(nil) 会被规范化为非 nil 的空切片，用于临时不提供工具。
+	empty := model.GetCommonOptions(nil, model.WithTools(nil))
+	if empty.Tools == nil || len(empty.Tools) != 0 {
+		t.Errorf("WithTools(nil).Tools = %#v, want non-nil empty slice", empty.Tools)
+	}
+}
+
 func TestRunWithToolsErrors(t *testing.T) {
 	calcTool, err := newCalculatorTool()
 	if err != nil {
@@ -234,10 +274,12 @@ type stubChatModel struct {
 	withToolsErr error
 	boundTools   []*schema.ToolInfo
 	got          [][]*schema.Message
+	gotOpts      [][]model.Option
 }
 
-func (s *stubChatModel) Generate(_ context.Context, in []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+func (s *stubChatModel) Generate(_ context.Context, in []*schema.Message, opts ...model.Option) (*schema.Message, error) {
 	s.got = append(s.got, append([]*schema.Message(nil), in...))
+	s.gotOpts = append(s.gotOpts, opts)
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -258,6 +300,7 @@ func (s *stubChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingCh
 	}
 	copied := *s
 	copied.got = nil
+	copied.gotOpts = nil
 	copied.boundTools = append([]*schema.ToolInfo(nil), tools...)
 	return &copied, nil
 }

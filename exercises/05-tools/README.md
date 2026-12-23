@@ -133,7 +133,46 @@ func bindTool(ctx context.Context, base model.ToolCallingChatModel, tl tool.Base
 
 - `model.ToolCallingChatModel.WithTools(tools)` 返回带工具的新模型实例，原实例不变，可安全共享与派生不同工具集。
 - 已弃用的 `ChatModel.BindTools` 会就地修改模型实例，并发请求下容易出现工具列表互相覆盖。
-- 还有调用期选项 `model.WithTools(toolInfos)`，可传给单次 `Generate` / `Stream` 指定工具（DeepSeek 组件会优先使用它）；它和模型方法同名，但属于 `model.Option`。
+
+### 补充：`model.WithTools(toolInfos)` 是什么、怎么用
+
+`model.WithTools(toolInfos)` 是 `components/model` 包里的函数，签名是
+`func WithTools(tools []*schema.ToolInfo) Option`：它返回一个**调用期选项** `model.Option`，
+不是模型实例，也不是模型接口上的方法。把它和消息一起传给 `Generate` / `Stream`，模型实现
+（例如 DeepSeek 组件）会通过 `model.GetCommonOptions` 合并选项，把 `Options.Tools` 转成这次请求的
+工具列表：
+
+```go
+info, err := calcTool.Info(ctx)
+if err != nil {
+    return err
+}
+toolInfos := []*schema.ToolInfo{info}
+
+// 方式 A：模型实例绑定（本课 main.go 的做法）。
+// bound 是带工具的新实例，适合工具集合固定、反复调用的场景。
+bound, err := baseModel.WithTools(toolInfos)
+if err != nil {
+    return err
+}
+reply, err := bound.Generate(ctx, messages)
+
+// 方式 B：调用期选项，只为这一次请求提供工具，不派生也不修改模型。
+// 适合按用户权限、租户或轮次动态决定工具集合。
+reply, err = baseModel.Generate(ctx, messages, model.WithTools(toolInfos))
+
+// Stream 同样接受 model.Option；拿到 ToolCalls 后的执行与回填流程不变。
+reader, err := baseModel.Stream(ctx, messages, model.WithTools(toolInfos))
+```
+
+- `model.ToolCallingChatModel.WithTools(toolInfos)`（方法）返回新实例，绑定失败会返回 error。
+- `model.WithTools(toolInfos)`（`model.Option`）不创建新实例，每次 `Generate` / `Stream` 都可以传不同的工具列表。
+- 已弃用的 `ChatModel.BindTools` 会就地修改实例，并发下工具列表会互相覆盖。
+- 调用期选项优先于实例绑定的工具：DeepSeek 组件检查 `options.Tools != nil` 后改用调用期的列表；不传选项时继续使用实例工具。
+- `model.WithTools(nil)` 会把 `nil` 规范化为非 `nil` 的空切片，语义是“这次请求不提供工具”，可临时屏蔽实例上已绑定的工具。
+- 它只负责把工具 Schema 告诉模型，不会执行工具；模型返回 `ToolCalls` 后仍要走下面的执行与 `ToolMessage` 回填。
+- 可以和 `model.WithToolChoice(...)` 等调用期选项组合；后续 React / ADK 课程里也会看到框架内部用 `model.WithTools(toolInfos)` 传工具。
+- 本课 `runWithTools` 的 `opts ...model.Option` 会把选项透传给每一轮 `Generate`，测试里有方式 B 的用例。
 
 ### 走读二：跑通工具调用闭环
 
@@ -141,7 +180,7 @@ func bindTool(ctx context.Context, base model.ToolCallingChatModel, tl tool.Base
 
 ```go
 for round := 1; round <= maxToolRounds; round++ {
-    reply, err := chatModel.Generate(ctx, messages)
+    reply, err := chatModel.Generate(ctx, messages, opts...)
     if err != nil {
         return nil, fmt.Errorf("调用模型失败: %w", err)
     }
@@ -174,6 +213,7 @@ return nil, fmt.Errorf("工具调用超过最大轮数 %d", maxToolRounds)
 - `runToolCall` 按 `Function.Name` 找到 `tool.InvokableTool`，把 `Function.Arguments` 原样交给 `InvokableRun`，返回字符串就是工具结果。
 - `schema.ToolMessage(result, call.ID, schema.WithToolName(name))` 构造 `Role = schema.Tool` 的消息，`ToolCallID` 与调用 ID 一一对应，模型据此把结果和请求对上。
 - 再次 `Generate` 时，模型同时看到“请求调用”和“工具结果”，不再产生 `ToolCalls` 时返回最终回答；`maxToolRounds` 防止无限循环。
+- `runWithTools` 的 `opts ...model.Option` 原样透传给每一轮 `Generate`：使用实例绑定时不传；使用调用期 `model.WithTools(toolInfos)` 时作为 `opts` 传入即可。
 - `/api/chat` 复用前几课的消息校验，把 `buildMessages` 的结果交给 `runWithTools`，响应附带 `tool_calls` 与 `rounds`；共享侧边栏只读 `reply`，演示页展示完整轨迹。
 
 ## 文件说明
@@ -183,7 +223,7 @@ return nil, fmt.Errorf("工具调用超过最大轮数 %d", maxToolRounds)
 | `main.go` | 加载 Key、构造 DeepSeek ChatModel 与 calculator 工具、绑定工具、启动 HTTP 服务 |
 | `tool.go` | 工具参数结构与 `newCalculatorTool`、`bindTool`、`runWithTools` / `runToolCall` 闭环 |
 | `server.go` | 请求校验、`buildMessages`、`/api/chat`、CORS |
-| `tool_test.go` | Schema 推断、工具执行、返回新实例的 `WithTools`、多调用回填与错误路径测试（不联网） |
+| `tool_test.go` | Schema 推断、工具执行、返回新实例的 `WithTools`、调用期 `model.WithTools` 选项透传、多调用回填与错误路径测试（不联网） |
 | `server_test.go` | `/api/chat` 工具闭环、普通回复、校验失败、工具失败与静态站点测试（不联网） |
 | `main_test.go` | 空 Key 报错测试 + 真实 DeepSeek 工具调用冒烟测试（无 Key 或 `-short` 自动跳过） |
 | `go.mod` / `go.sum` | 独立 module：`eino`、`eino-ext` 的 deepseek 组件、`gin`、`godotenv`；`replace` 指向本地 Eino 源码 |
