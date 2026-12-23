@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>04 · 流式输出演示 — 学 Eino</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">学 <span>Eino</span></a>
+      <nav>
+        <a href="04-streaming.html">← 返回第 04 课</a>
+        &nbsp;·&nbsp;
+        <a href="index.html">课程目录</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <span class="eyebrow">Lesson 04 · Demo</span>
+      <h1>流式输出演示</h1>
+      <p class="lead">
+        输入一句提问，页面向 <code>POST /api/stream</code> 发起请求，边读 SSE 事件边把
+        <code>delta</code> 拼到页面上；最后的 <code>done</code> 事件里可以对照完整回复、chunk 数量和 token 用量。
+      </p>
+    </div>
+
+    <div class="stream-demo">
+      <label class="stream-label" for="prompt">提问</label>
+      <textarea id="prompt" class="stream-input" rows="3">用三句话介绍 Eino 的流式输出。</textarea>
+      <div class="stream-actions">
+        <button id="send" class="stream-send" type="button">开始流式请求</button>
+        <button class="stream-example" type="button" data-prompt="写一句关于“流”的短句。">换个短问题</button>
+        <span id="status" class="stream-meta">等待发送</span>
+      </div>
+      <pre id="output" class="stream-output" aria-live="polite"></pre>
+      <p id="meta" class="stream-meta">接口：<code id="endpoint"></code> · API Key 只在服务端</p>
+    </div>
+
+    <div class="callout">
+      <strong>提示：</strong>
+      先确认已经在 <code>exercises/04-streaming</code> 目录执行过 <code>go run .</code>；
+      请求体与 <code>/api/chat</code> 相同，都是 <code>{"messages":[{"role":"user","content":"..."}]}</code>。
+      侧边栏仍走非流式的 <code>/api/chat</code>，本页只演示 <code>/api/stream</code> 的 SSE 效果。
+    </div>
+
+    <p>
+      想直接看原始 SSE 事件，可以在终端执行（<code>-N</code> 关闭 curl 缓冲，事件会一条条出现）：
+    </p>
+    <pre><code>curl -N http://127.0.0.1:8080/api/stream \
+  -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"用三句话介绍 Eino 的流式输出。"}]}'</code></pre>
+  </main>
+
+  <footer>
+    学 Eino · 每课一个独立可运行的 Go 项目。运行命令统一为在练习目录内执行 <code>go run .</code> / <code>go test ./...</code>。
+  </footer>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var endpoint = /^https?:$/.test(location.protocol)
+        ? "/api/stream"
+        : "http://127.0.0.1:8080/api/stream";
+      document.getElementById("endpoint").textContent = endpoint;
+
+      var promptEl = document.getElementById("prompt");
+      var sendBtn = document.getElementById("send");
+      var statusEl = document.getElementById("status");
+      var outputEl = document.getElementById("output");
+      var metaEl = document.getElementById("meta");
+
+      document.querySelectorAll(".stream-example").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          promptEl.value = btn.getAttribute("data-prompt") || "";
+          promptEl.focus();
+        });
+      });
+
+      function setBusy(busy) {
+        sendBtn.disabled = busy;
+        promptEl.disabled = busy;
+        sendBtn.textContent = busy ? "接收中…" : "开始流式请求";
+      }
+
+      async function runStream() {
+        var prompt = promptEl.value.trim();
+        if (!prompt) {
+          statusEl.textContent = "请先输入问题";
+          return;
+        }
+
+        setBusy(true);
+        outputEl.textContent = "";
+        metaEl.textContent = "已连接到 " + endpoint + "，等待第一个 chunk…";
+        statusEl.textContent = "连接中…";
+
+        var start = performance.now();
+        var chunks = 0;
+        var finished = false;
+
+        try {
+          var res = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ messages: [{ role: "user", content: prompt }] })
+          });
+          if (!res.ok) {
+            var text = await res.text();
+            var message = text;
+            try {
+              var parsed = JSON.parse(text);
+              if (parsed && parsed.error) message = parsed.error;
+            } catch (e) {
+              /* 不是 JSON 时保留原文 */
+            }
+            throw new Error(message || "HTTP " + res.status);
+          }
+          if (!res.body) {
+            throw new Error("浏览器不支持读取流式响应");
+          }
+
+          var reader = res.body.getReader();
+          var decoder = new TextDecoder();
+          var buffer = "";
+          while (!finished) {
+            var part = await reader.read();
+            if (part.done) break;
+            buffer += decoder.decode(part.value, { stream: true });
+
+            var boundary;
+            while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+              var raw = buffer.slice(0, boundary);
+              buffer = buffer.slice(boundary + 2);
+              var lines = raw.split("\n");
+              for (var i = 0; i < lines.length; i++) {
+                var line = lines[i].trim();
+                if (!line.startsWith("data:")) continue;
+                var payload = line.slice(5).trim();
+                if (!payload) continue;
+                var event = JSON.parse(payload);
+                if (event.error) {
+                  throw new Error(event.error);
+                }
+                if (event.delta) {
+                  chunks++;
+                  outputEl.textContent += event.delta;
+                  outputEl.scrollTop = outputEl.scrollHeight;
+                  statusEl.textContent = "接收中… 已收到 " + chunks + " 个 chunk";
+                }
+                if (event.done) {
+                  finished = true;
+                  var elapsed = Math.round(performance.now() - start);
+                  statusEl.textContent = "完成 · " + chunks + " 个 chunk · " + elapsed + " ms";
+                  var info = "合并后的完整回复长度：" + (event.reply || "").length + " 字";
+                  if (event.usage && event.usage.total_tokens) {
+                    info += " · tokens：" + event.usage.prompt_tokens + " + " +
+                      event.usage.completion_tokens + " = " + event.usage.total_tokens;
+                  }
+                  metaEl.textContent = info;
+                }
+              }
+            }
+          }
+        } catch (err) {
+          var msg = String((err && err.message) || err);
+          if (err instanceof TypeError) {
+            msg += "（请先在 exercises/04-streaming 目录执行 go run .）";
+          }
+          statusEl.textContent = "请求失败";
+          metaEl.textContent = "错误：" + msg;
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      sendBtn.addEventListener("click", runStream);
+      promptEl.addEventListener("keydown", function (e) {
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") runStream();
+      });
+    })();
+  </script>
+</body>
+</html>
