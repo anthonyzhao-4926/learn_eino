@@ -215,7 +215,16 @@ func runChat(ctx context.Context, chatModel model.BaseChatModel, tools map[strin
 
 `wrapper.go` 的 `resilientChatModel` 只依赖 `model.BaseChatModel` 接口：先对主模型按次数指数退避重试，
 耗尽后切到备用模型；`Generate` 与 `Stream` 都支持，`Stream` 只对建立流失败时重试（流中途错误需要
-Copy 检查完整结果，类似 Eino ADK 的实现）。
+额外处理，见下文）。
+
+为什么 `Stream` 不能只看 `target.Stream(...)` 返回的 `err`？因为流正常返回只代表“流建立了”，
+中途错误发生在后续 `Recv()` 上；而 `StreamReader` 只能消费一次，封装层不能自己读完再交给下游，
+也不能等下游报错再重试（下游已经收到半截内容）。Eino ADK 的 `streamWithShouldRetry` 的做法是在任何
+`Recv` 前先 `stream.Copy(2)`：`checkCopy` 由封装层同步消费到 `io.EOF` 或错误，并合并已收到的 chunk
+得到 `OutputMessage`；`returnCopy` 留给调用方。封装层把 `OutputMessage` 和 `Err` 交给 `ShouldRetry`，
+决定重试就 `Close` 掉 `returnCopy`、应用输入/选项修改和退避后重试，决定接受才把 `returnCopy` 返回。
+ADK 还通过 `eventSenderModel` 的额外 Copy 与 `retryVerdictSignal` 让事件流能实时发出、同时在失败尝试
+结束处返回 `WillRetryError` 供下游跳过。本课的最小封装没有实现这部分，只重试建立流阶段的错误。
 
 ```go
 type resilientChatModel struct {

@@ -399,8 +399,114 @@ func (r *resilientChatModel) generateWithRetry(
     </p>
     <p>
       <code>Stream</code> 的实现与 <code>Generate</code> 对称，但它只在 <code>Stream</code> 建立失败时重试；
-      如果流已经返回、读到一半才出错，就需要先把流 <code>Copy</code> 一份完整消费来判断，Eino ADK 内置的
-      retry 封装正是这么做的。这也引出 Eino 已经提供的正式配置：在
+      如果 <code>Stream</code> 已经正常返回了一个 <code>*schema.StreamReader</code>，错误却发生在之后
+      <code>Recv()</code> 读到一半时，封装层不能直接把这份流读完去检查，也不能等下游报错再重试，
+      而是要先 <code>Copy</code> 成两份，一份自己消费来判断、一份交给下游。下面把这一点展开说清楚。
+    </p>
+
+    <h4>为什么流中途出错要先 Copy 一份？</h4>
+    <p>
+      <code>Generate</code> 出错时调用会直接返回 <code>error</code>，封装层拿到错误就能决定是否重试。
+      <code>Stream</code> 不一样：<code>target.Stream(...)</code> 正常返回
+      <code>*schema.StreamReader</code> 只说明“流已经建立”，真正的 chunk 和错误是在之后反复调用
+      <code>Recv()</code> 时才到达的。以 DeepSeek 组件为例，它在后台 goroutine 里读取 provider 的流式响应，
+      中途网络断开时通过 <code>sw.Send(nil, err)</code> 把错误写进流；调用方会先收到若干个正常 chunk，
+      直到某一次 <code>Recv()</code> 才拿到这个错误。所以只在 <code>Stream(...)</code> 返回时检查
+      <code>err</code>，只能覆盖“建流就失败”的情况（连接被拒、鉴权失败等），覆盖不了“流中途失败”。
+    </p>
+    <p>
+      那封装层能不能自己把流读完，看有没有错？不能直接读原来那一份：<code>StreamReader</code> 只能消费一次，
+      而且只能由一个 goroutine 调 <code>Recv</code>；封装层把 chunk 读走了，下游就拿不到了。反过来，如果封装层
+      把读取器直接交给下游，等下游读到中途报错再想重试，下游已经收到半截回复并看到了错误，既无法把已经展示的
+      内容“撤回”，也无法保证重试后的新流能和旧流自然衔接。还有一个容易忽略的点：如果封装层直接把流收集成
+      完整消息再返回，就等于把流式调用变成了阻塞调用，失去逐块输出的意义。封装层真正想要的是
+      “一边让下游照常消费 chunk，一边自己知道这条流最后是正常 <code>io.EOF</code> 还是中途报错”。
+    </p>
+    <p>
+      Eino ADK 的解法是在任何 <code>Recv</code> 之前先调用 <code>stream.Copy(2)</code>，把一条流拆成两个
+      独立的读取器：<code>checkCopy</code> 交给封装层，同步读到 <code>io.EOF</code> 或错误，用来判断本次尝试
+      是否成功并拼出完整输出消息；<code>returnCopy</code> 保留给调用方。第 04 课已经用过 <code>Copy</code>：
+      它必须在第一次 <code>Recv</code> 前调用，调用后原来的 <code>stream</code> 不应再使用；多个子 reader
+      共享同一个源 reader，读到的元素会被缓存/引用，直到每个子 reader 都读过或关闭，所以
+      <code>checkCopy</code> 消费元素不会“偷走” <code>returnCopy</code> 的那一份，两个 reader 各自都会按顺序
+      看到相同的 chunk 序列，最后看到 <code>io.EOF</code> 或同一个错误。
+    </p>
+
+    <p>
+      <code>adk/retry_chatmodel.go</code> 里的 <code>streamWithShouldRetry</code> 主干就建立在这个
+      <code>Copy(2)</code> 上（下面是省略了事件流与 verdict 信号的示意）：
+    </p>
+    <pre><code>stream, err := r.inner.Stream(ctx, currentInput, currentOpts...)
+if err != nil {
+    // 建流阶段就失败：可以直接走重试决策。
+    ...
+}
+
+copies := stream.Copy(2)
+checkCopy := copies[0]
+returnCopy := copies[1]
+
+// 封装层同步消费 checkCopy：同时拿到完整消息和流中途错误。
+// 中途出错时 msg 可能只包含出错前收到的那部分 chunk。
+msg, streamErr := typedConsumeStream(checkCopy)
+
+retryCtx := &amp;TypedRetryContext[*schema.Message]{
+    RetryAttempt:  attempt + 1,
+    InputMessages: currentInput,
+    Options:       currentOpts,
+    OutputMessage: msg,
+    Err:           streamErr,
+}
+decision := r.config.ShouldRetry(ctx, retryCtx)
+
+if !decision.Retry {
+    if streamErr != nil {
+        returnCopy.Close()
+        return nil, streamErr
+    }
+    return returnCopy, nil // 把另一份流交给调用方
+}
+
+// 决定重试：关闭 returnCopy 释放它占用的缓冲，应用输入/选项修改和退避，
+// 然后进入下一轮 streamWithRetry。
+returnCopy.Close()</code></pre>
+
+    <p>
+      这段示意里有两个关键点。第一，<code>typedConsumeStream(checkCopy)</code> 会在退出时关闭
+      <code>checkCopy</code>，循环调用 <code>Recv()</code> 直到 <code>io.EOF</code> 或错误，并把已经收到的
+      chunk 用 <code>schema.ConcatMessages</code> 合并成 <code>msg</code>：流正常结束时
+      <code>streamErr == nil</code>、<code>msg</code> 就是完整回复；中途出错时
+      <code>streamErr</code> 是底层错误、<code>msg</code> 是前半段内容。因此 <code>ShouldRetry</code> 能同时
+      看到“已经生成到哪里”和“为什么失败”，这也是为什么 ADK 的 <code>ShouldRetry</code> 不仅能按错误类型重试，
+      还能检查输出质量、改写错误、修改下一轮的输入消息或追加调用选项。第二，<code>returnCopy</code> 只有在
+      决定接受这次结果时才交给调用方；决定重试时必须先 <code>Close()</code>，否则这份子流会继续缓存后续元素，
+      既浪费内存也可能阻塞上游发送。
+    </p>
+    <p>
+      ADK 里还要同时把流式事件实时推给前端，所以它比上面的示意多一层配合：
+      <code>eventSenderModel</code> 会把底层模型返回的流再 <code>Copy(2)</code>，一份发事件流、一份交给
+      retry 包装层检查；而重试的成功与否要等检查副本读完才知道，所以代码用 <code>retryVerdictSignal</code>
+      通道把 <code>ShouldRetry</code> 的最终结论传回事件流上的 <code>WithErrWrapper</code> 和
+      <code>WithOnEOF</code> 钩子：决定重试时，失败尝试的 event stream 在结尾返回
+      <code>WillRetryError</code>（而不是 <code>io.EOF</code> 或原错误），下游据此跳过这段失败尝试；
+      决定接受时才原样传递错误或 <code>io.EOF</code>。注意源码注释也说明：流式场景下
+      <code>ShouldRetry</code> 要等检查副本消费完才调用，也就是“重试决策”发生在整条流读完之后；
+      但事件流里的 chunk 仍然随着模型生成实时发出，被延后的只是收尾判定。没有配置
+      <code>ShouldRetry</code> 的旧路径走 <code>streamLegacy</code>，同样 <code>Copy(2)</code>，但只用
+      <code>consumeStreamForError</code> 检查有没有错误，不做完整消息检查。
+    </p>
+    <p>
+      回到本课的练习：<code>resilientChatModel.streamWithRetry</code> 为了保持最小实现，只覆盖
+      <code>target.Stream</code> 立即返回错误的情况，没有对已经返回的流做 <code>Copy</code> 检查；换句话说，
+      如果 DeepSeek 已经吐出几个 chunk 后中途断开，练习里的封装会把这次错误原样交给下游。
+      如果你要给练习补上流中途错误的重试，就可以照上面的骨架改：拿到 <code>stream</code> 后
+      <code>Copy(2)</code>，一份 <code>consume</code> 检查并拼接消息，出错时 <code>Close</code> 另一份再重试或
+      切换备用模型，成功时把另一份返回。这也解释了为什么 <code>Stream</code> 的重试封装比
+      <code>Generate</code> 复杂：它要同时解决“边读边发”和“读完后才知道是否成功”的矛盾。
+    </p>
+
+    <p>
+      这也引出 Eino 已经提供的正式配置：在
       <code>adk.ChatModelAgentConfig</code>（以及泛型版本 <code>TypedChatModelAgentConfig[M]</code>）里，
       可以直接设置 <code>ModelRetryConfig</code> 和 <code>ModelFailoverConfig</code>，由框架在
       ChatModelAgent 内部套上重试与失败切换包装，不需要自己写。前者的
