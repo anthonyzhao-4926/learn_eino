@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>学 Eino · 交互式练习册</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=5" />
 </head>
 <body>
   <header class="topbar">
@@ -52,7 +52,7 @@
     <h2 id="lessons">课程列表</h2>
     <div class="catalog" id="catalog">
       <div class="catalog-head">
-        <span class="catalog-stats">5 个阶段 · 21 课 · 已开放 3 课</span>
+        <span class="catalog-stats">5 个阶段 · 21 课 · 已开放 4 课</span>
         <div class="catalog-tools">
           <input class="catalog-search" id="lesson-search" type="search"
                  placeholder="搜索课程…" aria-label="搜索课程" />
@@ -64,8 +64,8 @@
         <summary>
           <span class="module-badge">阶段 1</span>
           <span class="module-title">基础入门</span>
-          <span class="module-meta">3 / 4 已开放</span>
-          <span class="module-progress"><span style="width: 75%"></span></span>
+          <span class="module-meta">4 / 4 已开放</span>
+          <span class="module-progress"><span style="width: 100%"></span></span>
           <span class="chevron" aria-hidden="true">▶</span>
         </summary>
         <div class="syllabus-list">
@@ -105,14 +105,18 @@
               <span class="row-arrow" aria-hidden="true">→</span>
             </span>
           </a>
-          <div class="lesson-row placeholder" data-search="04 流式 stream streamreader invoke collect chunk 合并 copy">
+          <a class="lesson-row available" href="04-streaming.html"
+             data-search="04 流式 stream streamreader invoke collect chunk 合并 copy close merge sse generate 流式输出">
             <span class="lesson-num">04</span>
             <span class="lesson-info">
               <span class="lesson-title">流式输出</span>
-              <span class="lesson-desc">Stream / Invoke / Collect 的取舍，StreamReader 读取、关闭与 chunk 合并。</span>
+              <span class="lesson-desc">用 Stream 逐块读取回复：StreamReader 的读取、复制、合并与 chunk 合并。</span>
             </span>
-            <span class="lesson-action"><span class="lesson-status">待建</span></span>
-          </div>
+            <span class="lesson-action">
+              <span class="lesson-status">可学习</span>
+              <span class="row-arrow" aria-hidden="true">→</span>
+            </span>
+          </a>
         </div>
       </details>
 
@@ -313,6 +317,8 @@
 │   ├── 01-hello-chatmodel.html
 │   ├── 02-conversation.html
 │   ├── 03-chattemplate.html
+│   ├── 04-streaming.html
+│   ├── stream-demo.html           # 第 04 课的流式演示页
 │   ├── style.css                  # 含侧边栏 .chat-* 样式
 │   ├── chat.js                    # 右侧对话侧边栏（所有讲义页共享）
 │   └── app.js                     # 语法高亮 + 代码块复制 + 目录筛选
@@ -335,28 +341,35 @@
     │   ├── vision.go              # 图片消息的最小 DeepSeek 适配器
     │   ├── *_test.go
     │   └── README.md
-    └── 03-chattemplate/           # 第三课：ChatTemplate 模板拼装
+    ├── 03-chattemplate/           # 第三课：ChatTemplate 模板拼装
+    │   ├── go.mod
+    │   ├── main.go                # 启动服务、构造模型与 ChatTemplate
+    │   ├── template.go            # 模板定义、变量注入、buildMessages
+    │   ├── server.go              # /api/chat、/api/template
+    │   ├── *_test.go
+    │   └── README.md
+    └── 04-streaming/              # 第四课：Stream 与 StreamReader
         ├── go.mod
-        ├── main.go                # 启动服务、构造模型与 ChatTemplate
-        ├── template.go            # 模板定义、变量注入、buildMessages
-        ├── server.go              # /api/chat、/api/template
+        ├── main.go                # 启动服务、构造 DeepSeek ChatModel
+        ├── stream.go              # Stream/Copy/合并 chunk/Merge 演示
+        ├── server.go              # /api/chat、/api/stream（SSE）、/api/stream/merge-demo
         ├── *_test.go
         └── README.md</code></pre>
 
     <h2 id="start">快速开始</h2>
-    <pre><code># 1. 启动当前课程的本地服务（以第 03 课为例，同时托管讲义）
-cd exercises/03-chattemplate
+    <pre><code># 1. 启动当前课程的本地服务（以第 04 课为例，同时托管讲义）
+cd exercises/04-streaming
 go run .
 
 # 2. 终端会输出讲义链接 http://127.0.0.1:8080/，直接点击打开讲义，
-#    再点右下角「问 Eino」对话
+#    再点右下角「问 Eino」对话；第 04 课可打开 /stream-demo.html 看流式输出
 
 # 3. 跑测试（-short 只跑校验，不调用真实 API）
 go test -short ./...</code></pre>
 
     <nav class="pager">
-      <a href="01-hello-chatmodel.html">← 第 01 课</a>
-      <a href="03-chattemplate.html">进入第三课 →</a>
+      <a href="03-chattemplate.html">← 第 03 课</a>
+      <a href="04-streaming.html">进入第四课 →</a>
     </nav>
   </main>
 
@@ -364,7 +377,8 @@ go test -short ./...</code></pre>
     学 Eino · 专注“理解 + 会用”：概念用页面讲清楚，使用能力靠独立 Go 项目练出来。
   </footer>
 
-  <script src="chat.js"></script>
-  <script src="app.js"></script>
+  <script>window.EINO_CHAT_STREAMING = true;</script>
+  <script src="chat.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

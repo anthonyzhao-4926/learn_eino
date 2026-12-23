@@ -234,7 +234,9 @@
         t === "-i" ||
         t === "--include" ||
         t === "-L" ||
-        t === "--location"
+        t === "--location" ||
+        t === "-N" ||
+        t === "--no-buffer"
       ) {
         continue;
       }

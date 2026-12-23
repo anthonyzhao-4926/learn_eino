@@ -446,7 +446,8 @@ footer {
   cursor: pointer;
 }
 .chat-icon-btn:hover { color: var(--text); border-color: #cbd5e1; }
-.chat-reason-btn.active {
+.chat-reason-btn.active,
+.chat-stream-btn.active {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
@@ -516,6 +517,12 @@ footer {
 .chat-text {
   white-space: pre-wrap;
   word-break: break-word;
+}
+.chat-text.streaming::after {
+  content: "▍";
+  margin-left: 1px;
+  color: var(--accent);
+  animation: chat-blink 1s steps(1) infinite;
 }
 .chat-msg.assistant .chat-bubble {
   background: #fff;
@@ -1066,4 +1073,105 @@ a.lesson-row .lesson-num { background: var(--accent); color: #fff; }
   .catalog-search { width: 100%; }
   .catalog-tools { width: 100%; }
   .module-meta { display: none; }
+}
+
+/* ===== 第 04 课：流式演示页 ===== */
+
+.stream-demo {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px;
+  margin: 18px 0;
+}
+
+.stream-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.stream-input {
+  width: 100%;
+  resize: vertical;
+  min-height: 78px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--text);
+  background: #f8fafc;
+}
+
+.stream-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: #fff;
+}
+
+.stream-input:disabled { opacity: 0.65; }
+
+.stream-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.stream-send,
+.stream-example {
+  border-radius: 10px;
+  padding: 8px 14px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.stream-send {
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.stream-send:hover:not(:disabled) { background: #0d655e; }
+.stream-send:disabled { opacity: 0.6; cursor: wait; }
+
+.stream-example {
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.stream-example:hover { border-color: #cbd5e1; background: #fff; }
+
+.stream-meta {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.stream-output {
+  min-height: 120px;
+  max-height: 360px;
+  overflow-y: auto;
+  background: var(--code-bg);
+  color: var(--code-text);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin: 10px 0;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 14px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.stream-output:empty::before {
+  content: "流式回复会逐块出现在这里…";
+  color: #94a3b8;
 }

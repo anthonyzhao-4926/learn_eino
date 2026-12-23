@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>04 · 流式输出 — 学 Eino</title>
+  <link rel="stylesheet" href="style.css?v=5" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">学 <span>Eino</span></a>
+      <nav>
+        <a href="index.html">课程目录</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <span class="eyebrow">Lesson 04</span>
+      <h1>流式输出</h1>
+      <p class="lead">
+        把阻塞的 <code>Generate</code> 换成 <code>Stream</code>，让回复边生成边读：
+        从 <code>schema.StreamReader</code> 里逐个 <code>Recv</code> 出 chunk，用 <code>Copy</code>
+        分给多个消费者，再用 <code>ConcatMessages</code> 把 chunk 合并回完整消息。
+      </p>
+    </div>
+
+    <h2 id="goals">本课目标</h2>
+    <ul>
+      <li>能说清 <code>Generate</code> 与 <code>Stream</code> 的区别，并能用 <code>StreamReader.Recv</code> 读完一条流、正确调用 <code>Close</code>。</li>
+      <li>能用 <code>StreamReader.Copy</code> 把一份流分给多个消费者，用 <code>MergeStreamReaders</code> 把多条流合成一条。</li>
+      <li>能用 <code>schema.ConcatMessageStream</code> / <code>ConcatMessages</code> 合并 chunk，并通过 SSE 接口把 chunk 逐块推给页面。</li>
+    </ul>
+
+    <h2 id="start">启动练习</h2>
+    <p>练习册根目录的 <code>.env</code> 里配置 DeepSeek API Key：</p>
+    <pre><code>DEEPSEEK_API_KEY=sk-xxxx</code></pre>
+    <p>
+      启动服务后终端会输出讲义链接，点击打开讲义，再点右下角 <strong>「问 Eino」</strong> 即可对话；
+      本课侧边栏默认走流式接口 <code>POST /api/stream</code>（SSE），回复会在气泡里逐块显示，
+      也可以点侧边栏顶部 <strong>「流式 / 非流式」</strong> 切换到 <code>POST /api/chat</code>（<code>Generate</code>）做对照。
+      另外还提供一个 <a href="stream-demo.html">流式演示页</a>，可以观察原始 chunk 数量、耗时和 token 用量。
+    </p>
+    <pre><code>cd exercises/04-streaming
+go run .
+
+# 终端输出：
+讲义入口（点击打开）：http://127.0.0.1:8080/</code></pre>
+
+    <h2 id="walkthrough">代码走读</h2>
+    <p>
+      第 01 课认识的 <code>Generate</code> 会一直等到模型生成完，再一次性返回完整的
+      <code>*schema.Message</code>。而 <code>Stream</code> 立刻返回一个
+      <code>*schema.StreamReader[*schema.Message]</code>，模型在后台继续生成，调用方每调用一次
+      <code>Recv</code> 就拿到一个小 chunk。本课的 <code>/api/stream</code> 把每个 chunk 通过 SSE
+      推给浏览器，同时把整条流复制一份交给后台合并，结束后用 <code>done</code> 事件返回完整回复与用量。
+    </p>
+
+    <div class="diagram">
+      <div class="flow">
+        <div class="flow-node"><strong>浏览器</strong><span class="sub">POST /api/stream</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node accent"><strong>model.Stream</strong><span class="sub">返回 StreamReader</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node"><strong>Copy(2)</strong><span class="sub">一份流拆成两份</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node"><strong>SSE 推送</strong><span class="sub">Recv → delta</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node"><strong>ConcatMessageStream</strong><span class="sub">合并 chunk → done</span></div>
+      </div>
+      <p class="diagram-caption">两份 Copy 各自消费同一批 chunk：一份实时推送，一份在后台合并成完整消息。</p>
+    </div>
+
+    <h3>走读一：消费一条流，并复制成两份</h3>
+    <pre><code>func streamChat(
+    ctx context.Context,
+    chatModel model.BaseChatModel,
+    messages []*schema.Message,
+    emit func(delta string) error,
+) (*streamSummary, error) {
+    ctx, cancel := context.WithCancel(ctx)
+    defer cancel()
+
+    // 1. Stream 立即返回 StreamReader，模型在后台继续生成。
+    reader, err := chatModel.Stream(ctx, messages)
+    if err != nil {
+        return nil, fmt.Errorf("调用模型失败: %w", err)
+    }
+    if reader == nil {
+        return nil, errors.New("调用模型失败：stream reader 为空")
+    }
+
+    // 2. 同一个流要读两次（一次推送、一次合并），先 Copy 成两份独立读取器。
+    copies := reader.Copy(2)
+    uiReader, collectReader := copies[0], copies[1]
+
+    // 3. 后台把第二份流合并成完整消息；ConcatMessageStream 读完会自动 Close。
+    type collectResult struct {
+        msg *schema.Message
+        err error
+    }
+    collected := make(chan collectResult, 1)
+    go func() {
+        defer close(collected)
+        msg, err := schema.ConcatMessageStream(collectReader)
+        collected &lt;- collectResult{msg: msg, err: err}
+    }()
+
+    // 4. 主循环消费第一份流：每个非空 chunk 立刻交给 emit。
+    chunks, err := consumeStream(uiReader, func(chunk *schema.Message) error {
+        if chunk == nil || chunk.Content == "" || emit == nil {
+            return nil
+        }
+        return emit(chunk.Content)
+    })
+    if err != nil {
+        return nil, err
+    }
+
+    // 5. 等后台合并结果，拿到完整回复与 token 用量。
+    res := &lt;-collected
+    if res.err != nil {
+        return nil, fmt.Errorf("合并 chunk 失败: %w", res.err)
+    }
+    return &streamSummary{
+        Reply:  res.msg.Content,
+        Chunks: chunks,
+        Usage:  usageOf(res.msg),
+    }, nil
+}
+
+func consumeStream(
+    sr *schema.StreamReader[*schema.Message],
+    onChunk func(*schema.Message) error,
+) (int, error) {
+    if sr == nil {
+        return 0, errors.New("stream reader 为空")
+    }
+    defer sr.Close()
+
+    chunks := 0
+    for {
+        chunk, err := sr.Recv()
+        if errors.Is(err, io.EOF) {
+            return chunks, nil
+        }
+        if err != nil {
+            return chunks, err
+        }
+        chunks++
+        if onChunk != nil {
+            if err := onChunk(chunk); err != nil {
+                return chunks, err
+            }
+        }
+    }
+}</code></pre>
+
+    <p>
+      第 01 课认识的 <code>model.BaseChatModel</code> 除了阻塞的 <code>Generate</code>，另一个方法就是
+      <code>Stream(ctx, messages, opts...) (*schema.StreamReader[*schema.Message], error)</code>：
+      它不等模型生成完就返回，真正的数据从 <code>StreamReader</code> 里读。阅读器是泛型的，这里元素类型是
+      <code>*schema.Message</code>；每一个 chunk 仍然是一条消息，只是 <code>Content</code> 通常只包含这一小段增量文本
+      （开头或结尾的 chunk 还可能带 <code>Role</code>、<code>ResponseMeta.FinishReason</code> 和
+      <code>ResponseMeta.Usage</code>，推理模型的思考片段则在 <code>ReasoningContent</code>）。
+    </p>
+    <p>
+      <code>schema.StreamReader</code> 是“只能消费一次”的流：只能由一个 goroutine 反复调用
+      <code>Recv()</code>，它要么返回下一个元素，要么返回 <code>io.EOF</code> 表示结束，要么返回其他错误；
+      用完必须调用 <code>Close()</code>，所以 <code>consumeStream</code> 一进来就 <code>defer sr.Close()</code>。
+      提前返回（例如浏览器断开让 <code>onChunk</code> 报错）时，<code>Close</code> 会通知上游停止发送，避免模型白白继续生成。
+      <code>streamChat</code> 里同时需要“逐块转发”和“合并完整消息”两个消费者，而流不能直接读两次，所以先调用
+      <code>reader.Copy(2)</code>：它返回两个独立的 <code>StreamReader</code>，各自都能从头读到尾，原来的
+      <code>reader</code> 在调用 Copy 之后不应再使用。
+    </p>
+    <p>
+      <code>schema.ConcatMessageStream(sr)</code> 是 Eino 自带的合并入口：它读完整条流、关闭读取器，再调用
+      <code>schema.ConcatMessages</code> 把 chunk 合成一条完整消息。之所以不能简单把 <code>Content</code> 拼字符串，
+      是因为 <code>ConcatMessages</code> 还会合并 <code>ReasoningContent</code>、<code>ToolCalls</code>、
+      <code>MultiContent</code>，保留最后有效的 <code>FinishReason</code> 与 token 用量，并检查 chunk 的
+      <code>Role</code> / <code>Name</code> 是否一致。<code>schema.ConcatMessages</code> 已经注册为 Eino 的流式 chunk 合并函数，后面学
+      <code>compose</code> 时，图或 Chain 的 <code>Invoke</code> 收到只实现了 <code>Stream</code> 的节点输出、
+      或者 <code>Collect</code> 把流式输入收成一个结果时，框架内部就是通过 <code>compose/stream_concat.go</code>
+      的合并逻辑走到 <code>ConcatMessages</code>。这里先把模型接口的两种调用方式对上号：
+      <code>Generate</code> 对应“单值进、单值出”的阻塞调用（compose 里叫 <code>Invoke</code>），
+      <code>Stream</code> 对应“单值进、流式出”；而 <code>Collect</code> 是反过来的“流式进、单值出”，
+      本课用 <code>ConcatMessageStream</code> 正是干这件事。
+    </p>
+
+    <h3>走读二：用 SSE 把 chunk 推给页面</h3>
+    <pre><code>func handleStream(chatModel model.BaseChatModel) gin.HandlerFunc {
+    return func(c *gin.Context) {
+        c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBodyBytes)
+
+        var req chatRequest
+        if err := c.ShouldBindJSON(&amp;req); err != nil {
+            c.JSON(http.StatusBadRequest, errorResponse{Error: "请求体不是合法的 JSON"})
+            return
+        }
+        messages, err := buildMessages(req)
+        if err != nil {
+            c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
+            return
+        }
+
+        ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+        defer cancel()
+
+        // 请求校验通过后再切到 SSE：之后即使模型出错，也用 error 事件返回。
+        c.Header("Content-Type", "text/event-stream; charset=utf-8")
+        c.Header("Cache-Control", "no-cache")
+        c.Header("Connection", "keep-alive")
+        c.Header("X-Accel-Buffering", "no")
+        c.Status(http.StatusOK)
+        flusher, _ := c.Writer.(http.Flusher)
+
+        emit := func(delta string) error {
+            return writeSSE(c.Writer, flusher, streamEvent{Delta: delta})
+        }
+        summary, err := streamChat(ctx, chatModel, messages, emit)
+        if err != nil {
+            log.Printf("stream failed: %v", err)
+            _ = writeSSE(c.Writer, flusher, streamEvent{Error: err.Error()})
+            return
+        }
+
+        _ = writeSSE(c.Writer, flusher, streamEvent{
+            Done:   true,
+            Reply:  summary.Reply,
+            Chunks: summary.Chunks,
+            Usage:  summary.Usage,
+        })
+    }
+}
+
+func writeSSE(w io.Writer, flusher http.Flusher, event streamEvent) error {
+    data, err := json.Marshal(event)
+    if err != nil {
+        return err
+    }
+    if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+        return err
+    }
+    if flusher != nil {
+        flusher.Flush()
+    }
+    return nil
+}</code></pre>
+
+    <p>
+      这段代码把模型流接到浏览器：请求先做和 <code>/api/chat</code> 一样的 JSON 解析与消息校验，
+      然后设置 <code>Content-Type: text/event-stream</code> 切换到 SSE。每个事件写成
+      <code>data: {...}\n\n</code>，并立刻 <code>Flush</code>，否则 Gin / <code>net/http</code> 可能把多次写入攒在缓冲区里，
+      页面就看不到“逐块出现”的效果。事件结构 <code>streamEvent</code> 只有三种形态：收到 chunk 时的
+      <code>{"delta":"..."}</code>、正常结束时的 <code>{"done":true,"reply":"...","chunks":3,"usage":{...}}</code>，
+      以及出错的 <code>{"error":"..."}</code>；<code>summary</code> 里的 <code>Reply</code> / <code>Usage</code>
+      来自后台那一份 <code>ConcatMessageStream</code> 合并出的完整消息，所以页面既能实时展示，也能拿到最终一致的全文。
+    </p>
+    <p>
+      <a href="stream-demo.html">流式演示页</a>用原生 <code>fetch</code> 读取 <code>res.body</code>，
+      按空行切分 SSE 事件并解析其中的 JSON，把每个 <code>delta</code> 追加到页面上；最后一屏会显示 chunk 数量、
+      耗时和 token 用量。服务端还保留了 <code>POST /api/chat</code> 作为阻塞式 <code>Generate</code>
+      的对照接口，它返回单个 <code>{"reply":"..."}</code>，方便直接对比阻塞与流式两种调用方式。
+    </p>
+
+    <h4>补充：把多条流合成一条</h4>
+    <p>
+      <code>Copy</code> 解决的是“一份流分给多个消费者”（fan-out），反过来把多段流接成一段用
+      <code>schema.MergeStreamReaders</code>（fan-in）。<code>mergedDemoChunks</code> 用两个数组流演示合并：
+    </p>
+    <pre><code>func mergedDemoChunks() ([]string, error) {
+    first := schema.StreamReaderFromArray([]*schema.Message{
+        schema.AssistantMessage("来自第一段流的 1；", nil),
+        schema.AssistantMessage("来自第一段流的 2；", nil),
+    })
+    second := schema.StreamReaderFromArray([]*schema.Message{
+        schema.AssistantMessage("来自第二段流的 1；", nil),
+        schema.AssistantMessage("来自第二段流的 2。", nil),
+    })
+
+    merged := schema.MergeStreamReaders([]*schema.StreamReader[*schema.Message]{first, second})
+    if merged == nil {
+        return nil, errors.New("没有可合并的流")
+    }
+    defer merged.Close()
+
+    var contents []string
+    for {
+        chunk, err := merged.Recv()
+        if errors.Is(err, io.EOF) {
+            break
+        }
+        if err != nil {
+            return nil, err
+        }
+        if chunk != nil &amp;&amp; chunk.Content != "" {
+            contents = append(contents, chunk.Content)
+        }
+    }
+    return contents, nil
+}</code></pre>
+    <p>
+      <code>MergeStreamReaders(srs)</code> 接收一组读取器，返回一个新的读取器：所有来源的元素按到达顺序交错出现
+      （并发流不保证顺序），只有全部来源都耗尽时才返回 <code>io.EOF</code>；调用方仍然要 <code>Close</code>
+      合并后的读取器，它会一并关闭底层来源。示例里的两个来源都是 <code>StreamReaderFromArray</code>，
+      所以元素会按切片顺序拼在一起。如果想区分是哪条来源先结束，可以用
+      <code>MergeNamedStreamReaders</code>，它会在某个来源结束时返回 <code>schema.SourceEOF</code>（后续编排课再展开）。
+      服务启动后访问 <code>GET /api/stream/merge-demo</code> 就能看到合并结果。
+    </p>
+
+    <h2 id="verify">运行与验证</h2>
+    <pre><code>go test -short ./...   # 只跑校验测试，不调用真实 API
+go test ./...          # 额外真实调用 DeepSeek，验证流式读取与 chunk 合并（消耗少量 token）</code></pre>
+    <p>启动服务后可以用 curl 观察原始 SSE 事件，<code>-N</code> 会关闭缓冲、让事件逐条输出：</p>
+    <pre><code>curl -N http://127.0.0.1:8080/api/stream \
+  -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"分 5 点介绍 Eino 的流式输出，每点用一两句话说明。"}]}'</code></pre>
+    <p>也可以对照查看合并两段流的效果：</p>
+    <pre><code>curl -s http://127.0.0.1:8080/api/stream/merge-demo</code></pre>
+    <p>或者打开演示页观察逐块输出（先启动服务）：<code>http://127.0.0.1:8080/stream-demo.html</code></p>
+    <p>
+      在讲义页打开侧边栏即可看到回复逐块出现：它走 <code>/api/stream</code>；想观察原始 SSE 事件、
+      chunk 数量或 token 用量时，打开演示页或执行上面的 <code>curl -N</code> 命令。
+    </p>
+
+    <h2 id="next">下一课</h2>
+    <p>
+      <code>05-tool</code>：让模型不只“说”，还能“调用工具”——认识
+      <code>BaseTool</code> / <code>InvokableTool</code> / <code>StreamableTool</code> 与
+      <code>utils.InferTool</code>，对比 <code>BindTools</code> 和 <code>WithTools</code>，跑通一次工具调用闭环。
+    </p>
+
+    <nav class="pager">
+      <a href="03-chattemplate.html">← 上一课</a>
+      <span>下一课：05 · Tool 与工具调用（待建）</span>
+    </nav>
+  </main>
+
+  <footer>
+    学 Eino · 每课一个独立可运行的 Go 项目。运行命令统一为在练习目录内执行 <code>go run .</code> / <code>go test ./...</code>。
+  </footer>
+
+  <script>window.EINO_CHAT_STREAMING = true;</script>
+  <script src="chat.js?v=5"></script>
+  <script src="app.js?v=6"></script>
+</body>
+</html>
