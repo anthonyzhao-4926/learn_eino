@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>03 · ChatTemplate — 学 Eino</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">学 <span>Eino</span></a>
+      <nav>
+        <a href="index.html">课程目录</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <span class="eyebrow">Lesson 03</span>
+      <h1>ChatTemplate</h1>
+      <p class="lead">
+        把散落在代码里的 system 提示、动态变量和对话历史收拢到一个模板里：
+        用 <code>prompt.FromMessages</code> 声明消息结构，调用 <code>Format</code>
+        一次性渲染出 <code>[]*schema.Message</code>，再交给模型。
+      </p>
+    </div>
+
+    <h2 id="goals">本课目标</h2>
+    <ul>
+      <li>能说清 <code>ChatTemplate.Format</code> 做什么，以及 <code>prompt.FromMessages</code> 如何把多条消息模板串成一个模板。</li>
+      <li>能用变量注入 system / user 提示，并用 <code>schema.MessagesPlaceholder</code> 在指定位置插入历史消息。</li>
+      <li>能把模板接进 <code>/api/chat</code>：渲染结果直接作为 <code>Generate</code> 的输入。</li>
+    </ul>
+
+    <h2 id="start">启动练习</h2>
+    <p>练习册根目录的 <code>.env</code> 里配置 DeepSeek API Key：</p>
+    <pre><code>DEEPSEEK_API_KEY=sk-xxxx</code></pre>
+    <p>
+      启动服务后终端会输出讲义链接，点击打开讲义，再点右下角 <strong>「问 Eino」</strong> 即可对话；
+      侧边栏走的是 <code>POST /api/chat</code>，服务端会先用本课的 <code>ChatTemplate</code> 渲染消息。
+      本课还提供一个不调用模型的观察接口 <code>POST /api/template</code>，后文会给出 curl 示例。
+    </p>
+    <pre><code>cd exercises/03-chattemplate
+go run .
+
+# 终端输出：
+讲义入口（点击打开）：http://127.0.0.1:8080/</code></pre>
+
+    <h2 id="walkthrough">代码走读</h2>
+    <p>
+      第 02 课里，system 提示和历史消息是手工 <code>append</code> 到切片里的；消息一多，拼装逻辑就散在各处。
+      本课把它整理成一条模板流水线：请求先变成变量表，<code>ChatTemplate</code> 渲染成消息切片，再交给模型。
+    </p>
+
+    <div class="diagram">
+      <div class="flow">
+        <div class="flow-node"><strong>请求数据</strong><span class="sub">messages + variables</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node accent"><strong>ChatTemplate</strong><span class="sub">Format(ctx, vars)</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node"><strong>[]*schema.Message</strong><span class="sub">system + 历史 + user</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node"><strong>Generate</strong><span class="sub">调用 DeepSeek</span></div>
+      </div>
+      <p class="diagram-caption">模板负责“把变量和历史拼成消息”，模型调用部分保持不变。</p>
+    </div>
+
+    <h3>走读一：构造 ChatTemplate</h3>
+    <pre><code>const systemPromptTemplate = "你是{assistant_name}，请用{language}{tone}回答，尽量不超过三句话。"
+
+func newChatTemplate() *prompt.DefaultChatTemplate {
+    return prompt.FromMessages(schema.FString,
+        // 1. system：变量决定助手身份、语言和语气。
+        schema.SystemMessage(systemPromptTemplate),
+        // 2. 历史消息：optional=true，没有提供 history 时渲染为空。
+        schema.MessagesPlaceholder("history", true),
+        // 3. 当前提问：{question} 会在 Format 时被变量表里的值替换。
+        schema.UserMessage("{question}"),
+    )
+}
+
+func defaultVariables() map[string]any {
+    return map[string]any{
+        "assistant_name": "Eino 助教",
+        "language":       "中文",
+        "tone":           "简洁、友好地",
+    }
+}</code></pre>
+
+    <p>
+      <code>prompt.FromMessages(formatType, templates...)</code> 把几条消息模板串成一个
+      <code>*prompt.DefaultChatTemplate</code>，它实现了 <code>prompt.ChatTemplate</code> 接口，核心只有一个方法：
+    </p>
+    <pre><code>Format(ctx context.Context, vs map[string]any, opts ...Option) ([]*schema.Message, error)</code></pre>
+    <p>
+      传入变量表 <code>vs</code>，它逐条渲染模板并把结果拼成一个消息切片。第一个参数 <code>formatType</code>
+      决定占位符语法：<code>schema.FString</code> 使用 <code>{name}</code>，<code>schema.GoTemplate</code> 使用
+      <code>{{.name}}</code>，<code>schema.Jinja2</code> 使用 <code>{{ name }}</code>；本课统一用最常见的
+      <code>FString</code>。注意变量缺失不会在编译期报错，而是在 <code>Format</code> 调用时返回错误，
+      所以模板里写到的每个变量都要在变量表里准备好。
+    </p>
+    <p>
+      每个参数都是 <code>schema.MessagesTemplate</code>：第 02 课认识的 <code>schema.Message</code> 本身就实现了这个接口
+      （<code>schema.SystemMessage</code>、<code>schema.UserMessage</code> 返回的都是 <code>*schema.Message</code>），
+      所以能直接放进 <code>FromMessages</code>；它们的 <code>Content</code> 里同样可以用 <code>{变量}</code>。
+      <code>schema.MessagesPlaceholder(key, optional)</code> 是另一种模板：它不渲染文本，而是从变量表里取出
+      <code>key</code> 对应的 <code>[]*schema.Message</code>，在当前位置整段展开。第二个参数控制缺失行为：
+      <code>optional=true</code> 时变量表里没有这个 key 就渲染为空，<code>false</code> 时直接报错；取到的值不是
+      <code>[]*schema.Message</code> 同样会报错。正因为是“整段展开”，输出消息的条数由历史长度决定，
+      模板里固定的 system 和 user 消息仍各占一条。
+    </p>
+
+    <h3>走读二：注入变量并渲染消息</h3>
+    <pre><code>func buildMessages(ctx context.Context, tmpl *prompt.DefaultChatTemplate, req chatRequest) ([]*schema.Message, error) {
+    if len(req.Messages) == 0 {
+        return nil, errors.New("messages 不能为空")
+    }
+    if len(req.Messages) &gt; maxHistoryMessages {
+        return nil, fmt.Errorf("messages 过多（最多 %d 条）", maxHistoryMessages)
+    }
+
+    // 1. 最后一条是当前提问，前面的消息作为历史注入 MessagesPlaceholder。
+    last := req.Messages[len(req.Messages)-1]
+    if last.Role != string(schema.User) {
+        return nil, fmt.Errorf("最后一条消息必须是 user（当前提问），实际是 %q", last.Role)
+    }
+    if len(last.Images) &gt; 0 {
+        return nil, errors.New("本课 ChatTemplate 演示只处理文本消息")
+    }
+    question := strings.TrimSpace(last.Content)
+    if question == "" {
+        return nil, errors.New("当前提问内容为空")
+    }
+    history, err := toSchemaMessages(req.Messages[:len(req.Messages)-1])
+    if err != nil {
+        return nil, err
+    }
+
+    // 2. 准备变量表：默认值 → 请求覆盖 → 当前提问 / 历史消息。
+    vars := defaultVariables()
+    if req.Variables != nil {
+        overrideVariables(vars, req.Variables)
+    }
+    vars["question"] = question
+    if len(history) &gt; 0 {
+        vars["history"] = history
+    }
+
+    // 3. 一次性渲染出发给模型的完整消息切片。
+    messages, err := tmpl.Format(ctx, vars)
+    if err != nil {
+        return nil, fmt.Errorf("渲染 ChatTemplate 失败: %w", err)
+    }
+    return messages, nil
+}</code></pre>
+
+    <p>
+      这段代码把一次请求整理成 <code>Format</code> 需要的变量表。请求里的最后一条消息是当前提问，
+      它的文本放进 <code>question</code>；前面的历史消息交给 <code>toSchemaMessages</code> 转成
+      <code>[]*schema.Message</code>（和第 02 课的转换逻辑一致：user / assistant 用构造函数生成，
+      本课只接受文本消息），再放进 <code>history</code>。变量表先取 <code>defaultVariables()</code>，
+      再用请求里非空的 <code>variables</code> 逐项覆盖，所以侧边栏只发 <code>messages</code> 时也能用默认身份和语气；
+      想换语气，就额外传 <code>variables</code>。
+    </p>
+    <p>
+      <code>tmpl.Format(ctx, vars)</code> 是模板真正变成消息的时刻：它按声明顺序渲染每一条模板，
+      把结果追加成 <code>[]*schema.Message</code>。这里没有历史时我们干脆不往变量表里放
+      <code>history</code>，正是靠 <code>MessagesPlaceholder("history", true)</code> 的可选语义渲染为空；
+      有历史时它会在 system 之后、当前提问之前展开成多条消息。渲染返回的是新的消息切片，
+      模板本身可以安全地复用，所以 <code>main.go</code> 里只构造一次 <code>newChatTemplate()</code>，
+      由所有请求共享同一个实例。
+    </p>
+    <p>
+      以 curl 示例的请求为例，渲染结果按顺序是 system、两条历史消息和当前提问：
+    </p>
+
+    <div class="diagram">
+      <div class="msg-strip">
+        <div class="msg-chip system">
+          <span class="tag-role">system</span>
+          <span>你是小艾，请用中文活泼地回答，尽量不超过三句话。</span>
+        </div>
+        <div class="msg-chip user">
+          <span class="tag-role">user</span>
+          <span>记住：我最喜欢的颜色是青色。</span>
+        </div>
+        <div class="msg-chip assistant">
+          <span class="tag-role">assistant</span>
+          <span>好的，我记住了。</span>
+        </div>
+        <div class="msg-chip user">
+          <span class="tag-role">user</span>
+          <span>我最喜欢什么颜色？</span>
+        </div>
+      </div>
+      <p class="diagram-caption"><code>Format</code> 把 system 模板、历史占位符和 user 模板合成为一次请求的完整上下文。</p>
+    </div>
+
+    <p>
+      服务端的两个接口共用 <code>buildMessages</code>：<code>POST /api/chat</code> 渲染完消息后调用
+      <code>chatModel.Generate(ctx, messages)</code>，和之前一样把 <code>reply.Content</code> 写回侧边栏；
+      <code>POST /api/template</code> 只渲染、不调用模型，直接把 <code>[]*schema.Message</code> 以 JSON 返回，
+      适合对照观察变量替换和占位符展开的结果。两者请求体结构相同，都接受可选的 <code>variables</code>：
+    </p>
+
+    <pre><code>curl -s http://127.0.0.1:8080/api/template \
+  -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"记住：我最喜欢的颜色是青色。"},{"role":"assistant","content":"好的，我记住了。"},{"role":"user","content":"我最喜欢什么颜色？"}],"variables":{"assistant_name":"小艾","tone":"活泼地"}}'</code></pre>
+
+    <p>
+      把请求发给 <code>/api/chat</code> 则会先经过同一个模板，再让模型回答：
+    </p>
+
+    <pre><code>curl -s http://127.0.0.1:8080/api/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"用一句话介绍 Eino。"}],"variables":{"assistant_name":"小艾","language":"英文"}}'</code></pre>
+
+    <div class="callout">
+      <strong>对照接口：</strong>
+      <code>POST /api/template</code> 与 <code>/api/chat</code> 接收同样的
+      <code>{"messages":[...], "variables":{...}}</code>，但只返回 <code>Format</code> 渲染出的
+      <code>[]*schema.Message</code>，不消耗模型 token。改完模板后先用它检查渲染结果，再接真实模型。
+    </div>
+
+    <h2 id="verify">运行与验证</h2>
+    <pre><code>go test -short ./...   # 只跑校验测试，不调用真实 API
+go test ./...          # 额外真实调用 DeepSeek，验证模板渲染与多轮对话（消耗少量 token）</code></pre>
+    <p>启动服务后也可以观察不带 <code>variables</code> 时的默认渲染结果：</p>
+    <pre><code>curl -s http://127.0.0.1:8080/api/template \
+  -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"Eino 是什么？"}]}'</code></pre>
+    <p>
+      也可以在侧边栏里连续聊几轮，验证模板会带上历史消息并注入默认变量；修改 <code>template.go</code>
+      后重启 <code>go run .</code> 再试。
+    </p>
+
+    <h2 id="next">下一课</h2>
+    <p>
+      <code>04-streaming</code>：从阻塞的 <code>Generate</code> 换到 <code>Stream</code>，认识
+      <code>StreamReader</code> 的读取、关闭、复制与合并，以及如何把流式 chunk 拼回一条完整消息。
+    </p>
+
+    <nav class="pager">
+      <a href="02-conversation.html">← 上一课</a>
+      <span>下一课：04 · 流式输出（待建）</span>
+    </nav>
+  </main>
+
+  <footer>
+    学 Eino · 每课一个独立可运行的 Go 项目。运行命令统一为在练习目录内执行 <code>go run .</code> / <code>go test ./...</code>。
+  </footer>
+
+  <script src="chat.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

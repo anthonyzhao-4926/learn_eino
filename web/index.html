@@ -52,7 +52,7 @@
     <h2 id="lessons">课程列表</h2>
     <div class="catalog" id="catalog">
       <div class="catalog-head">
-        <span class="catalog-stats">5 个阶段 · 21 课 · 已开放 2 课</span>
+        <span class="catalog-stats">5 个阶段 · 21 课 · 已开放 3 课</span>
         <div class="catalog-tools">
           <input class="catalog-search" id="lesson-search" type="search"
                  placeholder="搜索课程…" aria-label="搜索课程" />
@@ -64,8 +64,8 @@
         <summary>
           <span class="module-badge">阶段 1</span>
           <span class="module-title">基础入门</span>
-          <span class="module-meta">2 / 4 已开放</span>
-          <span class="module-progress"><span style="width: 50%"></span></span>
+          <span class="module-meta">3 / 4 已开放</span>
+          <span class="module-progress"><span style="width: 75%"></span></span>
           <span class="chevron" aria-hidden="true">▶</span>
         </summary>
         <div class="syllabus-list">
@@ -93,14 +93,18 @@
               <span class="row-arrow" aria-hidden="true">→</span>
             </span>
           </a>
-          <div class="lesson-row placeholder" data-search="03 chattemplate 模板 变量 提示词 messagesplaceholder prompt">
+          <a class="lesson-row available" href="03-chattemplate.html"
+             data-search="03 chattemplate 模板 变量 注入 提示词 messagesplaceholder prompt format frommessages fstring gptemplate jinja2 system">
             <span class="lesson-num">03</span>
             <span class="lesson-info">
               <span class="lesson-title">ChatTemplate</span>
-              <span class="lesson-desc">模板与变量注入，MessagesPlaceholder 与提示词组织。</span>
+              <span class="lesson-desc">用模板拼装消息：变量注入、MessagesPlaceholder 与 Format 渲染。</span>
             </span>
-            <span class="lesson-action"><span class="lesson-status">待建</span></span>
-          </div>
+            <span class="lesson-action">
+              <span class="lesson-status">可学习</span>
+              <span class="row-arrow" aria-hidden="true">→</span>
+            </span>
+          </a>
           <div class="lesson-row placeholder" data-search="04 流式 stream streamreader invoke collect chunk 合并 copy">
             <span class="lesson-num">04</span>
             <span class="lesson-info">
@@ -308,6 +312,7 @@
 │   ├── index.html
 │   ├── 01-hello-chatmodel.html
 │   ├── 02-conversation.html
+│   ├── 03-chattemplate.html
 │   ├── style.css                  # 含侧边栏 .chat-* 样式
 │   ├── chat.js                    # 右侧对话侧边栏（所有讲义页共享）
 │   └── app.js                     # 语法高亮 + 代码块复制 + 目录筛选
@@ -321,19 +326,26 @@
     │   ├── vision_test.go
     │   ├── main_test.go
     │   └── README.md
-    └── 02-conversation/           # 第二课：多轮对话 + 推理模型演示
+    ├── 02-conversation/           # 第二课：多轮对话 + 推理模型演示
+    │   ├── go.mod
+    │   ├── main.go                # 启动服务、构造对话 / 推理模型
+    │   ├── message.go             # 消息构造与多模态字段
+    │   ├── reason.go              # deepseek-reasoner 调用与 ReasoningContent
+    │   ├── server.go              # /api/chat、/api/reason、/api/messages
+    │   ├── vision.go              # 图片消息的最小 DeepSeek 适配器
+    │   ├── *_test.go
+    │   └── README.md
+    └── 03-chattemplate/           # 第三课：ChatTemplate 模板拼装
         ├── go.mod
-        ├── main.go                # 启动服务、构造对话 / 推理模型
-        ├── message.go             # 消息构造与多模态字段
-        ├── reason.go              # deepseek-reasoner 调用与 ReasoningContent
-        ├── server.go              # /api/chat、/api/reason、/api/messages
-        ├── vision.go              # 图片消息的最小 DeepSeek 适配器
+        ├── main.go                # 启动服务、构造模型与 ChatTemplate
+        ├── template.go            # 模板定义、变量注入、buildMessages
+        ├── server.go              # /api/chat、/api/template
         ├── *_test.go
         └── README.md</code></pre>
 
     <h2 id="start">快速开始</h2>
-    <pre><code># 1. 启动当前课程的本地服务（以第 02 课为例，同时托管讲义）
-cd exercises/02-conversation
+    <pre><code># 1. 启动当前课程的本地服务（以第 03 课为例，同时托管讲义）
+cd exercises/03-chattemplate
 go run .
 
 # 2. 终端会输出讲义链接 http://127.0.0.1:8080/，直接点击打开讲义，
@@ -344,7 +356,7 @@ go test -short ./...</code></pre>
 
     <nav class="pager">
       <a href="01-hello-chatmodel.html">← 第 01 课</a>
-      <a href="02-conversation.html">进入第二课 →</a>
+      <a href="03-chattemplate.html">进入第三课 →</a>
     </nav>
   </main>
 
