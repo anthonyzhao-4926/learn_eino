@@ -37,7 +37,7 @@ go run .
 ```json
 {
   "messages": [
-    {"role": "user", "content": "用三句话介绍 Eino 的流式输出。"}
+    {"role": "user", "content": "分 5 点介绍 Eino 的流式输出，每点用一两句话说明。"}
   ]
 }
 ```
@@ -63,11 +63,11 @@ data: {"done":true,"reply":"Eino 的流式输出……","chunks":12,"usage":{"pr
 # 逐条观察 SSE（-N 关闭 curl 缓冲）
 curl -N http://127.0.0.1:8080/api/stream \
   -H 'Content-Type: application/json' \
-  -d '{"messages":[{"role":"user","content":"用三句话介绍 Eino 的流式输出。"}]}'
+  -d '{"messages":[{"role":"user","content":"分 5 点介绍 Eino 的流式输出，每点用一两句话说明。"}]}'
 
 curl -s http://127.0.0.1:8080/api/chat \
   -H 'Content-Type: application/json' \
-  -d '{"messages":[{"role":"user","content":"用一句话介绍 Eino。"}]}'
+  -d '{"messages":[{"role":"user","content":"分 5 点介绍 Eino 的流式输出，每点用一两句话说明。"}]}'
 
 curl -s http://127.0.0.1:8080/api/stream/merge-demo
 ```

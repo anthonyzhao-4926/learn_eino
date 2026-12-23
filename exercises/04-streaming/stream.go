@@ -11,7 +11,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
-const systemPrompt = "你是一个简洁、友好的助手，回答尽量不超过三句话。"
+const systemPrompt = "你是一个友好、细致的助手，请用 200 字左右分点回答，把关键信息讲清楚。"
 
 const (
 	maxRequestBodyBytes = 1 << 20 // 1 MiB：本课只处理文本消息

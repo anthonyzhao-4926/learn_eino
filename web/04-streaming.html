@@ -315,7 +315,7 @@ go test ./...          # 额外真实调用 DeepSeek，验证流式读取与 chu
     <p>启动服务后可以用 curl 观察原始 SSE 事件，<code>-N</code> 会关闭缓冲、让事件逐条输出：</p>
     <pre><code>curl -N http://127.0.0.1:8080/api/stream \
   -H 'Content-Type: application/json' \
-  -d '{"messages":[{"role":"user","content":"用三句话介绍 Eino 的流式输出。"}]}'</code></pre>
+  -d '{"messages":[{"role":"user","content":"分 5 点介绍 Eino 的流式输出，每点用一两句话说明。"}]}'</code></pre>
     <p>也可以对照查看合并两段流的效果，以及打开演示页观察逐块输出：</p>
     <pre><code>curl -s http://127.0.0.1:8080/api/stream/merge-demo
 

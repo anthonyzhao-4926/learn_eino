@@ -30,10 +30,10 @@
 
     <div class="stream-demo">
       <label class="stream-label" for="prompt">提问</label>
-      <textarea id="prompt" class="stream-input" rows="3">用三句话介绍 Eino 的流式输出。</textarea>
+      <textarea id="prompt" class="stream-input" rows="3">分 5 点介绍 Eino 的流式输出，每点用一两句话说明。</textarea>
       <div class="stream-actions">
         <button id="send" class="stream-send" type="button">开始流式请求</button>
-        <button class="stream-example" type="button" data-prompt="写一句关于“流”的短句。">换个短问题</button>
+        <button class="stream-example" type="button" data-prompt="对比 Eino 的 Stream 与 Generate 有什么区别。">换个短问题</button>
         <span id="status" class="stream-meta">等待发送</span>
       </div>
       <pre id="output" class="stream-output" aria-live="polite"></pre>
@@ -52,7 +52,7 @@
     </p>
     <pre><code>curl -N http://127.0.0.1:8080/api/stream \
   -H 'Content-Type: application/json' \
-  -d '{"messages":[{"role":"user","content":"用三句话介绍 Eino 的流式输出。"}]}'</code></pre>
+  -d '{"messages":[{"role":"user","content":"分 5 点介绍 Eino 的流式输出，每点用一两句话说明。"}]}'</code></pre>
   </main>
 
   <footer>

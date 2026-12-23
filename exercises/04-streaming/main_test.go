@@ -39,7 +39,7 @@ func TestDeepSeekStreamChat(t *testing.T) {
 
 	messages := []*schema.Message{
 		schema.SystemMessage(systemPrompt),
-		schema.UserMessage("用一句话介绍 Eino。"),
+		schema.UserMessage("分点介绍 Eino 的流式输出，大约 200 字。"),
 	}
 	var deltas []string
 	summary, err := streamChat(ctx, chatModel, messages, func(delta string) error {
