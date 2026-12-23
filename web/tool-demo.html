@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>05 · 工具调用演示 — 学 Eino</title>
+  <link rel="stylesheet" href="style.css?v=5" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">学 <span>Eino</span></a>
+      <nav>
+        <a href="05-tools.html">← 返回第 05 课</a>
+        &nbsp;·&nbsp;
+        <a href="index.html">课程目录</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <span class="eyebrow">Lesson 05 · Demo</span>
+      <h1>工具调用演示</h1>
+      <p class="lead">
+        输入一句需要算术的提问，页面向 <code>POST /api/chat</code> 发请求，服务端会跑完
+        “模型请求工具 → 本地执行 calculator → ToolMessage 回填 → 模型回答”的闭环；
+        返回的 <code>tool_calls</code> 会显示在下面，和最终回复分开对照。
+      </p>
+    </div>
+
+    <div class="stream-demo">
+      <label class="stream-label" for="prompt">提问</label>
+      <textarea id="prompt" class="stream-input" rows="3">请用 calculator 工具算一下 23 乘 47 等于多少，并简单说明步骤。</textarea>
+      <div class="stream-actions">
+        <button id="send" class="stream-send" type="button">运行工具调用</button>
+        <button class="stream-example" type="button" data-prompt="请先算 23 乘 47，再把结果加 100，最后告诉我答案。">连续调用示例</button>
+        <button class="stream-example" type="button" data-prompt="Eino 是什么？用两句话介绍。">不调用工具的对照</button>
+        <span id="status" class="stream-meta">等待发送</span>
+      </div>
+      <label class="stream-label" for="trace">工具调用轨迹</label>
+      <pre id="trace" class="stream-output" aria-live="polite">点击按钮后，这里会显示模型请求的工具调用与本地执行结果。</pre>
+      <label class="stream-label" for="reply">最终回复</label>
+      <pre id="reply" class="stream-output" aria-live="polite">模型的最终回答会显示在这里。</pre>
+      <p id="meta" class="stream-meta">接口：<code id="endpoint"></code> · API Key 只在服务端</p>
+    </div>
+
+    <div class="callout">
+      <strong>提示：</strong>
+      先确认已经在 <code>exercises/05-tools</code> 目录执行过 <code>go run .</code>；
+      请求体与前面几课相同，都是 <code>{"messages":[{"role":"user","content":"..."}]}</code>，
+      但响应多出 <code>tool_calls</code> 和 <code>rounds</code>。共享侧边栏只展示最终回复，本页额外展示中间轨迹。
+    </div>
+
+    <p>
+      想直接观察原始响应，可以在终端执行：
+    </p>
+    <pre><code>curl -s http://127.0.0.1:8080/api/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"请用 calculator 工具算一下 23 乘 47 等于多少。"}]}'</code></pre>
+  </main>
+
+  <footer>
+    学 Eino · 每课一个独立可运行的 Go 项目。运行命令统一为在练习目录内执行 <code>go run .</code> / <code>go test ./...</code>。
+  </footer>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var endpoint = /^https?:$/.test(location.protocol)
+        ? "/api/chat"
+        : "http://127.0.0.1:8080/api/chat";
+      document.getElementById("endpoint").textContent = endpoint;
+
+      var promptEl = document.getElementById("prompt");
+      var sendBtn = document.getElementById("send");
+      var statusEl = document.getElementById("status");
+      var traceEl = document.getElementById("trace");
+      var replyEl = document.getElementById("reply");
+      var metaEl = document.getElementById("meta");
+
+      document.querySelectorAll(".stream-example").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          promptEl.value = btn.getAttribute("data-prompt") || "";
+          promptEl.focus();
+        });
+      });
+
+      function setBusy(busy) {
+        sendBtn.disabled = busy;
+        promptEl.disabled = busy;
+        sendBtn.textContent = busy ? "调用中…" : "运行工具调用";
+      }
+
+      function formatTrace(data) {
+        var calls = Array.isArray(data.tool_calls) ? data.tool_calls : [];
+        if (calls.length === 0) {
+          return "本次没有调用工具（模型直接回答）。";
+        }
+        var lines = [];
+        calls.forEach(function (call, index) {
+          lines.push("第 " + (index + 1) + " 次工具调用");
+          lines.push("  工具：" + (call.name || ""));
+          lines.push("  参数：" + (call.arguments || ""));
+          lines.push("  结果：" + (call.result || ""));
+          lines.push("");
+        });
+        lines.push("模型调用轮数：" + (data.rounds || 0));
+        return lines.join("\n");
+      }
+
+      async function runTool() {
+        var prompt = promptEl.value.trim();
+        if (!prompt) {
+          statusEl.textContent = "请先输入问题";
+          return;
+        }
+
+        setBusy(true);
+        traceEl.textContent = "请求中，等待模型决定是否调用工具…";
+        replyEl.textContent = "等待最终回复…";
+        metaEl.textContent = "接口：" + endpoint + " · API Key 只在服务端";
+        statusEl.textContent = "调用中…";
+
+        var start = performance.now();
+        try {
+          var res = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ messages: [{ role: "user", content: prompt }] })
+          });
+          var text = await res.text();
+          var data = null;
+          try {
+            data = JSON.parse(text);
+          } catch (e) {
+            /* 非 JSON 响应保留原文 */
+          }
+          if (!res.ok) {
+            var message = data && data.error ? data.error : text;
+            throw new Error(message || "HTTP " + res.status);
+          }
+          if (!data) {
+            throw new Error("响应不是合法的 JSON");
+          }
+
+          var elapsed = Math.round(performance.now() - start);
+          var count = Array.isArray(data.tool_calls) ? data.tool_calls.length : 0;
+          traceEl.textContent = formatTrace(data);
+          replyEl.textContent = data.reply || "（空回复）";
+          statusEl.textContent = "完成 · " + count + " 次工具调用 · " + (data.rounds || 0) + " 轮 · " + elapsed + " ms";
+        } catch (err) {
+          var msg = String((err && err.message) || err);
+          if (err instanceof TypeError) {
+            msg += "（请先在 exercises/05-tools 目录执行 go run .）";
+          }
+          statusEl.textContent = "请求失败";
+          traceEl.textContent = "错误：" + msg;
+          replyEl.textContent = "";
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      sendBtn.addEventListener("click", runTool);
+      promptEl.addEventListener("keydown", function (e) {
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") runTool();
+      });
+    })();
+  </script>
+  <script src="app.js?v=6"></script>
+</body>
+</html>
