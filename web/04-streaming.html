@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>04 · 流式输出 — 学 Eino</title>
-  <link rel="stylesheet" href="style.css?v=4" />
+  <link rel="stylesheet" href="style.css?v=5" />
 </head>
 <body>
   <header class="topbar">
@@ -39,7 +39,8 @@
     <pre><code>DEEPSEEK_API_KEY=sk-xxxx</code></pre>
     <p>
       启动服务后终端会输出讲义链接，点击打开讲义，再点右下角 <strong>「问 Eino」</strong> 即可对话；
-      本课侧边栏直接走流式接口 <code>POST /api/stream</code>（SSE），回复会在气泡里逐块显示。
+      本课侧边栏默认走流式接口 <code>POST /api/stream</code>（SSE），回复会在气泡里逐块显示，
+      也可以点侧边栏顶部 <strong>「流式 / 非流式」</strong> 切换到 <code>POST /api/chat</code>（<code>Generate</code>）做对照。
       另外还提供一个 <a href="stream-demo.html">流式演示页</a>，可以观察原始 chunk 数量、耗时和 token 用量。
     </p>
     <pre><code>cd exercises/04-streaming
@@ -343,7 +344,7 @@ http://127.0.0.1:8080/stream-demo.html</code></pre>
   </footer>
 
   <script>window.EINO_CHAT_STREAMING = true;</script>
-  <script src="chat.js?v=4"></script>
-  <script src="app.js?v=4"></script>
+  <script src="chat.js?v=5"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

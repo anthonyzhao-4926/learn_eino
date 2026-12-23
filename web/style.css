@@ -446,7 +446,8 @@ footer {
   cursor: pointer;
 }
 .chat-icon-btn:hover { color: var(--text); border-color: #cbd5e1; }
-.chat-reason-btn.active {
+.chat-reason-btn.active,
+.chat-stream-btn.active {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;

@@ -19,8 +19,8 @@ cd exercises/04-streaming
 go run .
 ```
 
-终端会输出讲义链接，点击打开讲义，再点右下角「问 Eino」即可对话；本课侧边栏走流式接口 `POST /api/stream`，
-回复会在气泡里逐块显示。
+终端会输出讲义链接，点击打开讲义，再点右下角「问 Eino」即可对话；本课侧边栏默认走流式接口 `POST /api/stream`，
+回复会在气泡里逐块显示；点侧边栏顶部「流式 / 非流式」可切换到 `POST /api/chat` 对比一次性返回。
 
 本课还提供一个流式演示页：启动服务后打开 `http://127.0.0.1:8080/stream-demo.html`，
 可以边收 SSE 事件边看回复逐块出现。
@@ -29,8 +29,8 @@ go run .
 
 | 接口 | 作用 |
 |---|---|
-| `POST /api/chat` | 阻塞式 `Generate`，作为流式接口的对照 |
-| `POST /api/stream` | 调用 `Stream`，通过 SSE 逐块推送 chunk，最后推送合并结果（侧边栏使用） |
+| `POST /api/chat` | 阻塞式 `Generate`，侧边栏切到「非流式」时使用，也用于对照 |
+| `POST /api/stream` | 调用 `Stream`，通过 SSE 逐块推送 chunk，最后推送合并结果（侧边栏默认「流式」） |
 | `GET /api/stream/merge-demo` | 不调用模型，用两段数组流演示 `MergeStreamReaders` |
 
 请求体格式与第 01–03 课一致：

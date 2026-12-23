@@ -7,24 +7,26 @@
   // 若讲义是从 file:// 或 IDE 预览/静态服务器打开的，同源请求会 404/405 或失败，
   // 就自动回退到 http://127.0.0.1:8080/...。
   // 需要固定地址时可在页面里预先设置 window.EINO_CHAT_ENDPOINT。
-  // 页面还可通过 window.EINO_CHAT_STREAMING 切换成流式接口 /api/stream（SSE）。
+  // 页面还可通过 window.EINO_CHAT_STREAMING 提供流式 / 非流式切换开关：
+  // 流式走 /api/stream（SSE），非流式走 /api/chat（Generate）。
   var STREAMING_ENABLED = !!window.EINO_CHAT_STREAMING;
-  var defaultChatPaths = STREAMING_ENABLED ? ["/api/stream", "/api/chat"] : ["/api/chat"];
-  function buildCandidates() {
+  function buildCandidates(streamFirst) {
     if (window.EINO_CHAT_ENDPOINT) return [window.EINO_CHAT_ENDPOINT];
+    var paths = streamFirst ? ["/api/stream", "/api/chat"] : ["/api/chat"];
     var hosts = /^https?:$/.test(location.protocol)
       ? ["", "http://127.0.0.1:8080"]
       : ["http://127.0.0.1:8080"];
     var list = [];
     hosts.forEach(function (host) {
-      defaultChatPaths.forEach(function (path) {
+      paths.forEach(function (path) {
         list.push(host + path);
       });
     });
     return list;
   }
-  var candidates = buildCandidates();
-  var activeEndpoint = candidates[0];
+  var streamCandidates = buildCandidates(STREAMING_ENABLED);
+  var chatCandidates = buildCandidates(false);
+  var activeEndpoint = STREAMING_ENABLED ? streamCandidates[0] : chatCandidates[0];
 
   // 本课页面可通过 window.EINO_ENABLE_REASONING 开启「推理模式」：
   // 改用 /api/reason 调用 deepseek-reasoner，并在回复里展示思考过程。
@@ -32,13 +34,15 @@
   var REASONING_STORAGE_KEY = "eino-chat-reasoning";
   var reasonCandidates = window.EINO_REASON_ENDPOINT
     ? [window.EINO_REASON_ENDPOINT]
-    : candidates.map(function (url) {
+    : streamCandidates.map(function (url) {
         return url.replace(/\/api\/(?:chat|stream)\/?$/, "/api/reason");
       }).filter(function (url, index, list) {
         return list.indexOf(url) === index;
       });
   var activeReasonEndpoint = reasonCandidates[0];
   var reasoningEnabled = REASONING_ENABLED && loadReasoningPref();
+  var STREAMING_STORAGE_KEY = "eino-chat-streaming";
+  var streamingEnabled = STREAMING_ENABLED && !REASONING_ENABLED && loadStreamingPref();
 
   var STORAGE_KEY = "eino-chat-history";
   var MAX_IMAGES = 4;
@@ -53,7 +57,12 @@
   }
 
   function streamingActive() {
-    return STREAMING_ENABLED && !reasoningEnabled && isStreamEndpoint(activeEndpoint);
+    return STREAMING_ENABLED && !reasoningEnabled && streamingEnabled && isStreamEndpoint(activeEndpoint);
+  }
+
+  function currentEndpoints() {
+    if (reasoningEnabled) return reasonCandidates;
+    return streamingEnabled ? streamCandidates : chatCandidates;
   }
 
   function loadReasoningPref() {
@@ -75,6 +84,25 @@
     }
   }
 
+  function loadStreamingPref() {
+    try {
+      var raw = sessionStorage.getItem(STREAMING_STORAGE_KEY);
+      if (raw === "0") return false;
+      if (raw === "1") return true;
+    } catch (e) {
+      /* 隐私模式等场景下忽略存储失败 */
+    }
+    return true;
+  }
+
+  function saveStreamingPref() {
+    try {
+      sessionStorage.setItem(STREAMING_STORAGE_KEY, streamingEnabled ? "1" : "0");
+    } catch (e) {
+      /* 隐私模式等场景下忽略存储失败 */
+    }
+  }
+
   var host = document.createElement("div");
   host.innerHTML =
     '<button type="button" class="chat-fab" data-role="fab" aria-label="打开 Eino 对话侧边栏">' +
@@ -85,6 +113,7 @@
         '<div class="chat-title"><strong>问问 Eino</strong><span data-role="subtitle">DeepSeek · 支持图片 · 非流式 Generate</span></div>' +
         '<div class="chat-head-actions">' +
           '<button type="button" class="chat-icon-btn chat-reason-btn" data-role="reasoning"' + (REASONING_ENABLED ? "" : " hidden") + ' aria-pressed="false">推理模式</button>' +
+          '<button type="button" class="chat-icon-btn chat-stream-btn" data-role="streaming"' + (STREAMING_ENABLED && !REASONING_ENABLED ? "" : " hidden") + ' aria-pressed="false">流式</button>' +
           '<button type="button" class="chat-icon-btn" data-role="clear">清空</button>' +
           '<button type="button" class="chat-icon-btn chat-close" data-role="close" aria-label="关闭对话">×</button>' +
         "</div>" +
@@ -96,7 +125,7 @@
               '<p class="chat-empty-hint">推理模式默认开启且只演示文本消息；点击顶部「推理模式」可切回普通对话。</p>'
             : STREAMING_ENABLED
               ? "<p>关于 Eino 的问题，可以在这里直接问。</p>" +
-                '<p class="chat-empty-hint">本课侧边栏走 <code>POST /api/stream</code>，回复会通过 SSE 逐块显示；如果还没启动，请先在当前课程的练习目录执行 <code>go run .</code>。</p>'
+                '<p class="chat-empty-hint">顶部「流式 / 非流式」可切换：流式走 <code>POST /api/stream</code>（SSE），非流式走 <code>POST /api/chat</code>。如果还没启动，请先在当前课程的练习目录执行 <code>go run .</code>。</p>'
               : "<p>关于 Eino 的问题，可以在这里直接问，也可以粘贴或上传图片。</p>" +
                 '<p class="chat-empty-hint">支持 JPEG / PNG / GIF / WebP。对话由本地 Go 服务转给 DeepSeek；如果还没启动，请先在当前课程的练习目录执行 <code>go run .</code>。</p>') +
         "</div>" +
@@ -125,6 +154,7 @@
   var clearBtn = host.querySelector('[data-role="clear"]');
   var closeBtn = host.querySelector('[data-role="close"]');
   var reasonBtn = host.querySelector('[data-role="reasoning"]');
+  var streamBtn = host.querySelector('[data-role="streaming"]');
   var subtitle = host.querySelector('[data-role="subtitle"]');
   var foot = host.querySelector('[data-role="foot"]');
 
@@ -138,9 +168,23 @@
       subtitle.textContent = reasoningEnabled
         ? "deepseek-reasoner · 展示思考过程"
         : STREAMING_ENABLED
-          ? "deepseek-chat · 流式 Stream · SSE"
+          ? (streamingActive()
+              ? "deepseek-chat · 流式 Stream · SSE"
+              : "deepseek-chat · 支持图片 · 非流式 Generate")
           : "deepseek-chat · 支持图片 · 非流式 Generate";
-    } else if (STREAMING_ENABLED) {
+    } else {
+      reasonBtn.hidden = true;
+    }
+    if (STREAMING_ENABLED && !REASONING_ENABLED) {
+      streamBtn.hidden = false;
+      streamBtn.classList.toggle("active", streamingActive());
+      streamBtn.setAttribute("aria-pressed", streamingActive() ? "true" : "false");
+      streamBtn.textContent = streamingActive() ? "流式" : "非流式";
+      streamBtn.title = streamingActive()
+        ? "当前为流式回复（SSE），点击切换为非流式（Generate）"
+        : "当前为非流式回复（Generate），点击切换为流式（SSE）";
+    }
+    if (STREAMING_ENABLED && !REASONING_ENABLED) {
       subtitle.textContent = streamingActive()
         ? "deepseek-chat · 流式 Stream · SSE"
         : "deepseek-chat · 支持图片 · 非流式 Generate";
@@ -534,7 +578,7 @@
     var lastErr = null;
     try {
       var res = null;
-      var endpoints = reasoningEnabled ? reasonCandidates : candidates;
+      var endpoints = currentEndpoints();
       var requestMessages = history.map(function (m) {
         var out = { role: m.role, content: m.content };
         if (m.images && m.images.length) out.images = m.images;
@@ -560,6 +604,11 @@
             activeReasonEndpoint = candidate;
           } else {
             activeEndpoint = candidate;
+            if (STREAMING_ENABLED && streamingEnabled && !isStreamEndpoint(candidate)) {
+              // 流式接口不存在（例如旧课程服务）时，这次回退到了 /api/chat，开关也同步为“非流式”。
+              streamingEnabled = false;
+              saveStreamingPref();
+            }
           }
           updateReasonUI();
           break;
@@ -648,7 +697,7 @@
       if (err instanceof TypeError || lastErr instanceof TypeError) {
         msg =
           "连接不上本地服务（已尝试：" +
-          (reasoningEnabled ? reasonCandidates : candidates).join("、") +
+          currentEndpoints().join("、") +
           "）。请先在当前课程的练习目录执行 go run .";
       }
       appendMessage("error", msg, true);
@@ -683,6 +732,16 @@
       if (busy) return;
       reasoningEnabled = !reasoningEnabled;
       saveReasoningPref();
+      updateReasonUI();
+      input.focus();
+    });
+  }
+  if (STREAMING_ENABLED && !REASONING_ENABLED) {
+    streamBtn.addEventListener("click", function () {
+      if (busy) return;
+      streamingEnabled = !streamingEnabled;
+      saveStreamingPref();
+      activeEndpoint = streamingEnabled ? streamCandidates[0] : chatCandidates[0];
       updateReasonUI();
       input.focus();
     });
