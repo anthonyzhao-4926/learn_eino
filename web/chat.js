@@ -9,12 +9,21 @@
   // 需要固定地址时可在页面里预先设置 window.EINO_CHAT_ENDPOINT。
   // 页面还可通过 window.EINO_CHAT_STREAMING 切换成流式接口 /api/stream（SSE）。
   var STREAMING_ENABLED = !!window.EINO_CHAT_STREAMING;
-  var defaultChatPath = STREAMING_ENABLED ? "/api/stream" : "/api/chat";
-  var candidates = window.EINO_CHAT_ENDPOINT
-    ? [window.EINO_CHAT_ENDPOINT]
-    : /^https?:$/.test(location.protocol)
-      ? [defaultChatPath, "http://127.0.0.1:8080" + defaultChatPath]
-      : ["http://127.0.0.1:8080" + defaultChatPath];
+  var defaultChatPaths = STREAMING_ENABLED ? ["/api/stream", "/api/chat"] : ["/api/chat"];
+  function buildCandidates() {
+    if (window.EINO_CHAT_ENDPOINT) return [window.EINO_CHAT_ENDPOINT];
+    var hosts = /^https?:$/.test(location.protocol)
+      ? ["", "http://127.0.0.1:8080"]
+      : ["http://127.0.0.1:8080"];
+    var list = [];
+    hosts.forEach(function (host) {
+      defaultChatPaths.forEach(function (path) {
+        list.push(host + path);
+      });
+    });
+    return list;
+  }
+  var candidates = buildCandidates();
   var activeEndpoint = candidates[0];
 
   // 本课页面可通过 window.EINO_ENABLE_REASONING 开启「推理模式」：
@@ -25,6 +34,8 @@
     ? [window.EINO_REASON_ENDPOINT]
     : candidates.map(function (url) {
         return url.replace(/\/api\/(?:chat|stream)\/?$/, "/api/reason");
+      }).filter(function (url, index, list) {
+        return list.indexOf(url) === index;
       });
   var activeReasonEndpoint = reasonCandidates[0];
   var reasoningEnabled = REASONING_ENABLED && loadReasoningPref();
@@ -36,6 +47,14 @@
   var history = loadHistory();
   var pendingImages = [];
   var busy = false;
+
+  function isStreamEndpoint(url) {
+    return /\/api\/stream\/?$/.test(url || "");
+  }
+
+  function streamingActive() {
+    return STREAMING_ENABLED && !reasoningEnabled && isStreamEndpoint(activeEndpoint);
+  }
 
   function loadReasoningPref() {
     try {
@@ -122,9 +141,17 @@
           ? "deepseek-chat · 流式 Stream · SSE"
           : "deepseek-chat · 支持图片 · 非流式 Generate";
     } else if (STREAMING_ENABLED) {
-      subtitle.textContent = "deepseek-chat · 流式 Stream · SSE";
-      attachBtn.hidden = true;
-      input.placeholder = "输入问题，Enter 发送，Shift+Enter 换行";
+      subtitle.textContent = streamingActive()
+        ? "deepseek-chat · 流式 Stream · SSE"
+        : "deepseek-chat · 支持图片 · 非流式 Generate";
+    }
+    if (STREAMING_ENABLED) {
+      attachBtn.hidden = streamingActive();
+      if (!busy) {
+        input.placeholder = streamingActive()
+          ? "输入问题，Enter 发送，Shift+Enter 换行"
+          : "输入问题或粘贴图片，Enter 发送，Shift+Enter 换行";
+      }
     }
     foot.textContent =
       "接口：" + (reasoningEnabled ? activeReasonEndpoint : activeEndpoint) + " · API Key 只在服务端";
@@ -341,7 +368,7 @@
     fileInput.disabled = value;
     input.placeholder = value
       ? "正在等待回复…"
-      : STREAMING_ENABLED && !reasoningEnabled
+      : streamingActive()
         ? "输入问题，Enter 发送，Shift+Enter 换行"
         : "输入问题或粘贴图片，Enter 发送，Shift+Enter 换行";
   }
@@ -454,7 +481,7 @@
 
   async function addFiles(files) {
     if (busy) return;
-    if (STREAMING_ENABLED) {
+    if (streamingActive()) {
       appendMessage("error", "本课流式接口只演示文本消息，不支持图片。", true);
       return;
     }
@@ -555,7 +582,7 @@
       var reply = "";
       var reasoning = "";
       var contentType = res.headers.get("Content-Type") || "";
-      var isSSE = STREAMING_ENABLED && !reasoningEnabled && contentType.indexOf("text/event-stream") !== -1;
+      var isSSE = !reasoningEnabled && contentType.indexOf("text/event-stream") !== -1;
       if (isSSE) {
         var streamedReply = "";
         var streamTextEl = null;
@@ -727,7 +754,7 @@
       appendMessage("error", "推理模式只演示文本消息：请点击顶部「推理模式」切回普通对话后再发送图片。", true);
       return;
     }
-    if (STREAMING_ENABLED && pendingImages.length > 0) {
+    if (streamingActive() && pendingImages.length > 0) {
       appendMessage("error", "本课流式接口只演示文本消息，不支持图片。", true);
       return;
     }

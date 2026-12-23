@@ -75,6 +75,8 @@ func newHandler(chatModel model.BaseChatModel, webDir string) http.Handler {
 				c.JSON(http.StatusNotFound, errorResponse{Error: "not found"})
 				return
 			}
+			// 本地讲义经常在改完后立即刷新查看，禁用缓存避免浏览器继续用旧 JS / HTML。
+			c.Header("Cache-Control", "no-store")
 			fs.ServeHTTP(c.Writer, c.Request)
 		})
 	}

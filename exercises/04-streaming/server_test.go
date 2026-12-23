@@ -208,6 +208,9 @@ func TestNewHandlerServesHandbookAndEndpoints(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "Eino") {
 		t.Error("GET / body does not look like the handbook index")
 	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("GET / Cache-Control = %q, want no-store", got)
+	}
 
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/04-streaming.html", nil))
