@@ -52,7 +52,7 @@
     <h2 id="lessons">课程列表</h2>
     <div class="catalog" id="catalog">
       <div class="catalog-head">
-        <span class="catalog-stats">5 个阶段 · 21 课 · 已开放 4 课</span>
+        <span class="catalog-stats">5 个阶段 · 21 课 · 已开放 5 课</span>
         <div class="catalog-tools">
           <input class="catalog-search" id="lesson-search" type="search"
                  placeholder="搜索课程…" aria-label="搜索课程" />
@@ -120,23 +120,27 @@
         </div>
       </details>
 
-      <details class="module">
+      <details class="module" open>
         <summary>
           <span class="module-badge">阶段 2</span>
           <span class="module-title">组件与 RAG</span>
-          <span class="module-meta">0 / 4 已开放</span>
-          <span class="module-progress"><span style="width: 0%"></span></span>
+          <span class="module-meta">1 / 4 已开放</span>
+          <span class="module-progress"><span style="width: 25%"></span></span>
           <span class="chevron" aria-hidden="true">▶</span>
         </summary>
         <div class="syllabus-list">
-          <div class="lesson-row placeholder" data-search="05 tool 工具调用 basetool invokabletool infertool bindtools withtools toolcall">
+          <a class="lesson-row available" href="05-tools.html"
+             data-search="05 tool 工具调用 basetool invokabletool streamabletool infertool bindtools withtools toolcall toolmessage 计算器 calculator">
             <span class="lesson-num">05</span>
             <span class="lesson-info">
               <span class="lesson-title">Tool 与工具调用</span>
-              <span class="lesson-desc">BaseTool / InvokableTool，utils.InferTool，BindTools 与 WithTools。</span>
+              <span class="lesson-desc">用 utils.InferTool 定义工具，WithTools 绑定模型，跑通工具调用闭环。</span>
             </span>
-            <span class="lesson-action"><span class="lesson-status">待建</span></span>
-          </div>
+            <span class="lesson-action">
+              <span class="lesson-status">可学习</span>
+              <span class="row-arrow" aria-hidden="true">→</span>
+            </span>
+          </a>
           <div class="lesson-row placeholder" data-search="06 model 组件 进阶 options toolcallingchatmodel agenticmodel agenticmessage 封装 retry failover">
             <span class="lesson-num">06</span>
             <span class="lesson-info">
@@ -319,6 +323,8 @@
 │   ├── 03-chattemplate.html
 │   ├── 04-streaming.html
 │   ├── stream-demo.html           # 第 04 课的流式演示页
+│   ├── 05-tools.html
+│   ├── tool-demo.html             # 第 05 课的工具调用演示页
 │   ├── style.css                  # 含侧边栏 .chat-* 样式
 │   ├── chat.js                    # 右侧对话侧边栏（所有讲义页共享）
 │   └── app.js                     # 语法高亮 + 代码块复制 + 目录筛选
@@ -348,28 +354,35 @@
     │   ├── server.go              # /api/chat、/api/template
     │   ├── *_test.go
     │   └── README.md
-    └── 04-streaming/              # 第四课：Stream 与 StreamReader
+    ├── 04-streaming/              # 第四课：Stream 与 StreamReader
+    │   ├── go.mod
+    │   ├── main.go                # 启动服务、构造 DeepSeek ChatModel
+    │   ├── stream.go              # Stream/Copy/合并 chunk/Merge 演示
+    │   ├── server.go              # /api/chat、/api/stream（SSE）、/api/stream/merge-demo
+    │   ├── *_test.go
+    │   └── README.md
+    └── 05-tools/                  # 第五课：Tool 与工具调用
         ├── go.mod
-        ├── main.go                # 启动服务、构造 DeepSeek ChatModel
-        ├── stream.go              # Stream/Copy/合并 chunk/Merge 演示
-        ├── server.go              # /api/chat、/api/stream（SSE）、/api/stream/merge-demo
+        ├── main.go                # 启动服务、构造模型与 calculator 工具
+        ├── tool.go                # InferTool 定义工具、WithTools 绑定、工具调用闭环
+        ├── server.go              # /api/chat（返回 reply + tool_calls + rounds）
         ├── *_test.go
         └── README.md</code></pre>
 
     <h2 id="start">快速开始</h2>
-    <pre><code># 1. 启动当前课程的本地服务（以第 04 课为例，同时托管讲义）
-cd exercises/04-streaming
+    <pre><code># 1. 启动当前课程的本地服务（以第 05 课为例，同时托管讲义）
+cd exercises/05-tools
 go run .
 
 # 2. 终端会输出讲义链接 http://127.0.0.1:8080/，直接点击打开讲义，
-#    再点右下角「问 Eino」对话；第 04 课可打开 /stream-demo.html 看流式输出
+#    再点右下角「问 Eino」对话；第 05 课可打开 /tool-demo.html 看工具调用轨迹
 
 # 3. 跑测试（-short 只跑校验，不调用真实 API）
 go test -short ./...</code></pre>
 
     <nav class="pager">
-      <a href="03-chattemplate.html">← 第 03 课</a>
-      <a href="04-streaming.html">进入第四课 →</a>
+      <a href="04-streaming.html">← 第 04 课</a>
+      <a href="05-tools.html">进入第五课 →</a>
     </nav>
   </main>
 
