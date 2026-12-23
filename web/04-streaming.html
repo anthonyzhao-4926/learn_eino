@@ -317,11 +317,9 @@ go test ./...          # 额外真实调用 DeepSeek，验证流式读取与 chu
     <pre><code>curl -N http://127.0.0.1:8080/api/stream \
   -H 'Content-Type: application/json' \
   -d '{"messages":[{"role":"user","content":"分 5 点介绍 Eino 的流式输出，每点用一两句话说明。"}]}'</code></pre>
-    <p>也可以对照查看合并两段流的效果，以及打开演示页观察逐块输出：</p>
-    <pre><code>curl -s http://127.0.0.1:8080/api/stream/merge-demo
-
-# 浏览器打开（先启动服务）：
-http://127.0.0.1:8080/stream-demo.html</code></pre>
+    <p>也可以对照查看合并两段流的效果：</p>
+    <pre><code>curl -s http://127.0.0.1:8080/api/stream/merge-demo</code></pre>
+    <p>或者打开演示页观察逐块输出（先启动服务）：<code>http://127.0.0.1:8080/stream-demo.html</code></p>
     <p>
       在讲义页打开侧边栏即可看到回复逐块出现：它走 <code>/api/stream</code>；想观察原始 SSE 事件、
       chunk 数量或 token 用量时，打开演示页或执行上面的 <code>curl -N</code> 命令。
@@ -346,6 +344,6 @@ http://127.0.0.1:8080/stream-demo.html</code></pre>
 
   <script>window.EINO_CHAT_STREAMING = true;</script>
   <script src="chat.js?v=5"></script>
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>
