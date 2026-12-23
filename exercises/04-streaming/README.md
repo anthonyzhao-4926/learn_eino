@@ -88,6 +88,7 @@ copies := reader.Copy(2)
 uiReader, collectReader := copies[0], copies[1]
 
 go func() {
+    defer close(collected)
     msg, err := schema.ConcatMessageStream(collectReader)
     collected <- collectResult{msg: msg, err: err}
 }()

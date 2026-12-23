@@ -119,6 +119,7 @@ func streamChat(
 	}
 	collected := make(chan collectResult, 1)
 	go func() {
+		defer close(collected)
 		msg, err := schema.ConcatMessageStream(collectReader)
 		collected <- collectResult{msg: msg, err: err}
 	}()
