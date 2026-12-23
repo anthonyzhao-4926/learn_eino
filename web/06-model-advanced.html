@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>06 · Model 组件进阶 — 学 Eino</title>
+  <link rel="stylesheet" href="style.css?v=6" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">学 <span>Eino</span></a>
+      <nav>
+        <a href="index.html">课程目录</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <span class="eyebrow">Lesson 06</span>
+      <h1>Model 组件进阶</h1>
+      <p class="lead">
+        模型不只是一个“发消息、收回复”的黑盒：调用时可以用 <code>model.Option</code>
+        临时覆盖温度、长度、停止词和工具选择；模型接口本身还分成消息式的
+        <code>ToolCallingChatModel</code> 与块式的 <code>AgenticModel</code>；
+        真实项目里还会在模型外面包一层重试与失败切换。
+      </p>
+    </div>
+
+    <h2 id="goals">本课目标</h2>
+    <ul>
+      <li>能用调用期 <code>model.Option</code> 覆盖 <code>temperature</code>、<code>max_tokens</code>、<code>stop</code>、工具列表与 <code>tool_choice</code>，并区分通用选项和组件专属选项。</li>
+      <li>能说清 <code>BaseModel[M]</code>、<code>BaseChatModel</code>、<code>ToolCallingChatModel</code>、<code>AgenticModel</code> 的关系，读懂 <code>AgenticMessage</code> 的 <code>ContentBlocks</code>。</li>
+      <li>能写出一层重试 / 失败切换的模型封装，并知道 Eino ADK 里对应的 <code>ModelRetryConfig</code> 与 <code>ModelFailoverConfig</code> 配置。</li>
+    </ul>
+
+    <h2 id="start">启动练习</h2>
+    <p>练习册根目录的 <code>.env</code> 里配置 DeepSeek API Key：</p>
+    <pre><code>DEEPSEEK_API_KEY=sk-xxxx</code></pre>
+    <p>
+      启动服务后终端会输出讲义链接，点击打开讲义，再点右下角 <strong>「问 Eino」</strong> 即可对话；
+      侧边栏仍然走 <code>POST /api/chat</code>，不带 <code>options</code> 时使用默认配置。
+      想逐项调整模型参数，打开 <a href="model-demo.html">模型配置演示页</a>，或者直接用 curl 请求本课接口。
+    </p>
+    <pre><code>cd exercises/06-model-advanced
+go run .
+
+# 终端输出：
+讲义入口（点击打开）：http://127.0.0.1:8080/</code></pre>
+    <div class="callout">
+      <strong>说明：</strong>
+      <code>POST /api/chat</code> 在消息之外接受可选的 <code>options</code>，响应多出
+      <code>effective_options</code> 展示本次真正生效的选项；<code>tool_choice</code> 支持
+      <code>allowed</code> / <code>forced</code> / <code>forbidden</code>。本课还提供
+      <code>POST /api/agentic</code>，用同一条 DeepSeek 调用演示 <code>AgenticModel</code> 的接口形态。
+    </div>
+
+    <h2 id="walkthrough">代码走读</h2>
+    <p>
+      第 05 课已经用实例方法 <code>WithTools</code> 绑定过工具。这一课把模型的“配置入口”统一到
+      调用期：每次 <code>Generate</code> 都可以带一组 <code>model.Option</code>，模型组件负责把这些选项和
+      自己的默认配置合并；同一份模型实例可以被不同请求共享，各自使用不同的参数。本课还把它包进一层
+      重试封装，并单独演示 <code>AgenticModel</code> 的消息形态。
+    </p>
+
+    <div class="diagram">
+      <div class="flow">
+        <div class="flow-node"><strong>请求 options</strong><span class="sub">temperature / tools / ...</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node accent"><strong>buildModelOptions</strong><span class="sub">[]model.Option</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node"><strong>resilientChatModel</strong><span class="sub">重试 → 备用模型</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-node"><strong>DeepSeek ChatModel</strong><span class="sub">GetCommonOptions 合并选项</span></div>
+      </div>
+      <p class="diagram-caption">调用期选项沿着每一轮 <code>Generate</code> 向下传递；重试封装只依赖模型接口，不关心具体 provider。</p>
+    </div>
+
+    <h3>走读一：构造模型，准备调用期选项</h3>
+    <pre><code>// modelSettings 是请求里可选的模型配置，对应调用期 model.Option。
+// 指针字段用来区分「没有传」和「传了零值」。
+type modelSettings struct {
+	Temperature *float32       `json:&quot;temperature,omitempty&quot;`
+	MaxTokens   *int           `json:&quot;max_tokens,omitempty&quot;`
+	TopP        *float32       `json:&quot;top_p,omitempty&quot;`
+	Stop        []string       `json:&quot;stop,omitempty&quot;`
+	ToolChoice  string         `json:&quot;tool_choice,omitempty&quot;`
+	ExtraFields map[string]any `json:&quot;extra_fields,omitempty&quot;`
+}
+
+// effectiveOptions 是本次请求最终生效的配置，方便在响应里对照。
+type effectiveOptions struct {
+	Temperature *float32       `json:&quot;temperature,omitempty&quot;`
+	MaxTokens   *int           `json:&quot;max_tokens,omitempty&quot;`
+	TopP        *float32       `json:&quot;top_p,omitempty&quot;`
+	Stop        []string       `json:&quot;stop,omitempty&quot;`
+	ToolChoice  string         `json:&quot;tool_choice,omitempty&quot;`
+	Tools       []string       `json:&quot;tools,omitempty&quot;`
+	ExtraFields map[string]any `json:&quot;extra_fields,omitempty&quot;`
+}
+
+// newChatModel 构造一个 DeepSeek ChatModel，它实现了 ToolCallingChatModel。
+func newChatModel(ctx context.Context, apiKey string) (model.ToolCallingChatModel, error) {
+	if strings.TrimSpace(apiKey) == &quot;&quot; {
+		return nil, errors.New(&quot;DEEPSEEK_API_KEY 为空：请在练习册根目录 .env 中配置，或先 export DEEPSEEK_API_KEY&quot;)
+	}
+	return deepseek.NewChatModel(ctx, newDeepSeekConfig(apiKey))
+}
+
+func newDeepSeekConfig(apiKey string) *deepseek.ChatModelConfig {
+	return &amp;deepseek.ChatModelConfig{
+		APIKey:      apiKey,
+		Model:       defaultModelName,
+		Timeout:     defaultTimeout,
+		MaxTokens:   defaultMaxTokens,
+		Temperature: defaultTemperature,
+		TopP:        defaultTopP,
+	}
+}
+
+// buildModelOptions 把请求里的配置翻译成 model.Option，并返回最终生效的配置。
+// 通用选项由 components/model 定义，实现专属选项由具体组件定义（这里是 deepseek.WithExtraFields）。
+func buildModelOptions(settings modelSettings, toolInfos []*schema.ToolInfo) ([]model.Option, effectiveOptions, error) {
+	if err := validateModelSettings(settings, toolInfos); err != nil {
+		return nil, effectiveOptions{}, err
+	}
+
+	temperature := defaultTemperature
+	maxTokens := defaultMaxTokens
+	topP := defaultTopP
+	effective := effectiveOptions{
+		Temperature: &amp;temperature,
+		MaxTokens:   &amp;maxTokens,
+		TopP:        &amp;topP,
+	}
+
+	var opts []model.Option
+
+	if settings.Temperature != nil {
+		t := *settings.Temperature
+		opts = append(opts, model.WithTemperature(t))
+		effective.Temperature = &amp;t
+	}
+	if settings.MaxTokens != nil {
+		n := *settings.MaxTokens
+		opts = append(opts, model.WithMaxTokens(n))
+		effective.MaxTokens = &amp;n
+	}
+	if settings.TopP != nil {
+		p := *settings.TopP
+		opts = append(opts, model.WithTopP(p))
+		effective.TopP = &amp;p
+	}
+	if len(settings.Stop) &gt; 0 {
+		stop := append([]string(nil), settings.Stop...)
+		opts = append(opts, model.WithStop(stop))
+		effective.Stop = stop
+	}
+
+	if len(toolInfos) &gt; 0 {
+		names := make([]string, 0, len(toolInfos))
+		for _, info := range toolInfos {
+			names = append(names, info.Name)
+		}
+		// 调用期传入工具列表：不派生也不修改模型实例，同一个基础模型可被并发请求共享。
+		opts = append(opts, model.WithTools(toolInfos))
+		effective.Tools = names
+	}
+
+	choice := strings.ToLower(strings.TrimSpace(settings.ToolChoice))
+	if choice == &quot;&quot; &amp;&amp; len(toolInfos) &gt; 0 {
+		choice = string(schema.ToolChoiceAllowed)
+	}
+	if choice != &quot;&quot; {
+		opts = append(opts, model.WithToolChoice(schema.ToolChoice(choice)))
+		effective.ToolChoice = choice
+	}
+
+	if len(settings.ExtraFields) &gt; 0 {
+		extra := make(map[string]any, len(settings.ExtraFields))
+		for k, v := range settings.ExtraFields {
+			extra[k] = v
+		}
+		// deepseek.WithExtraFields 返回的也是 model.Option，实现专属选项可以和通用选项混用。
+		opts = append(opts, deepseek.WithExtraFields(extra))
+		effective.ExtraFields = extra
+	}
+
+	return opts, effective, nil
+}</code></pre>
+
+    <p>
+      <code>newChatModel</code> 返回的是 <code>model.ToolCallingChatModel</code>，这是 Eino 模型接口家族中的一个。
+      最底层是泛型接口 <code>model.BaseModel[M]</code>，只有两个方法：阻塞的
+      <code>Generate(ctx, input []M, opts ...model.Option) (M, error)</code> 和流式的
+      <code>Stream(ctx, input []M, opts ...model.Option) (*schema.StreamReader[M], error)</code>；
+      <code>M</code> 只能是 <code>*schema.Message</code> 或 <code>*schema.AgenticMessage</code>。
+      第 01 课一直在用的 <code>model.BaseChatModel</code> 就是 <code>BaseModel[*schema.Message]</code> 的别名；
+      <code>ToolCallingChatModel</code> 在它之上增加了一个 <code>WithTools(tools []*schema.ToolInfo)</code>，
+      返回带工具的新实例，不改动原实例；而 <code>model.AgenticModel</code> 是
+      <code>BaseModel[*schema.AgenticMessage]</code> 的别名，它没有 <code>WithTools</code> 方法，工具只能通过调用期的
+      <code>model.WithTools</code> 传入。第 05 课已经解释过，为什么新代码应该用
+      <code>ToolCallingChatModel.WithTools</code> 而不是已弃用的 <code>ChatModel.BindTools</code>。
+    </p>
+    <p>
+      <code>newDeepSeekConfig</code> 把模型名、超时、<code>MaxTokens</code>、<code>Temperature</code>、
+      <code>TopP</code> 等默认值写进组件配置。调用时的 <code>model.Option</code> 就是对这份默认配置的临时覆盖：
+      <code>buildModelOptions</code> 按请求里的 <code>modelSettings</code> 依次拼出
+      <code>model.WithTemperature</code>、<code>model.WithMaxTokens</code>、<code>model.WithTopP</code>、
+      <code>model.WithStop</code>、<code>model.WithTools</code> 和 <code>model.WithToolChoice</code>。
+      这些选项都是 <code>components/model</code> 定义的通用选项；模型组件在内部调用
+      <code>model.GetCommonOptions(base, opts...)</code>，把 <code>base</code>（组件配置或类默认配置）
+      复制一份后按顺序应用每个选项，所以后传的选项会覆盖先传的同名选项；例如
+      <code>model.WithTools(nil)</code> 会被规范化为一个非 nil 的空切片，语义是“这一次不提供任何工具”。
+      响应里的 <code>effective_options</code> 不是 Eino 的类型，只是练习自己记录的一份最终生效配置，
+      方便和请求对照。
+    </p>
+    <p>
+      <code>tool_choice</code> 映射到 <code>schema.ToolChoice</code> 的三个常量：
+      <code>ToolChoiceAllowed</code>（模型自行决定）、<code>ToolChoiceForced</code>（至少调用一个工具）和
+      <code>ToolChoiceForbidden</code>（禁止调用工具）。它和工具列表一样通过调用期选项传入，
+      所以同一个模型实例可以让请求 A 允许调用工具、请求 B 禁止调用工具，互不影响。
+      DeepSeek 组件在转换请求时会把这三个值映射成 provider 的 <code>tool_choice</code> 字段：
+      这里只有一个工具且 <code>forced</code> 时，它会直接指定强制调用该工具。
+    </p>
+    <p>
+      通用选项之外，组件还可以定义自己的实现专属选项。Eino 提供的写法是
+      <code>model.WrapImplSpecificOptFn(func(o *MyOptions) { ... })</code> 返回一个
+      <code>model.Option</code>，组件内部再用 <code>model.GetImplSpecificOptions(&amp;MyOptions{}, opts...)</code>
+      取出来。DeepSeek 组件的 <code>deepseek.WithExtraFields(map[string]any)</code> 就是这样一个选项：
+      它把字段直接合并进请求的顶层 JSON，用于尚未被组件建模的新参数，同名键会覆盖组件生成的字段。
+      因为返回值同样是 <code>model.Option</code>，它可以和 <code>model.WithTemperature</code> 等通用选项
+      混在同一个切片里。本课的测试 <code>TestDeepSeekOptionsReachRequest</code> 用一个本地
+      <code>httptest</code> 假端点抓取 DeepSeek 组件发出的请求体，验证 <code>temperature</code>、
+      <code>max_tokens</code>、<code>top_p</code>、<code>stop</code>、工具和 <code>extra_fields</code>
+      确实进了请求，而不需要联网。
+    </p>
+
+    <h3>走读二：带着选项跑完一次工具调用闭环</h3>
+    <pre><code>// runChat 用同一份调用期选项跑完工具调用闭环：
+// 每轮都把这些 model.Option 传给 Generate，工具列表与生成参数都随请求生效。
+func runChat(
+	ctx context.Context,
+	chatModel model.BaseChatModel,
+	tools map[string]tool.InvokableTool,
+	messages []*schema.Message,
+	opts ...model.Option,
+) (*chatRunResult, error) {
+	messages = append([]*schema.Message(nil), messages...)
+	var traces []toolCallTrace
+
+	for round := 1; round &lt;= maxToolRounds; round++ {
+		roundOpts := opts
+		if round &gt; 1 {
+			// 第一轮已经拿到工具请求，后续轮次不再强制调用工具，避免无限循环。
+			roundOpts = append(append([]model.Option(nil), opts...), model.WithToolChoice(schema.ToolChoiceAllowed))
+		}
+
+		reply, err := chatModel.Generate(ctx, messages, roundOpts...)
+		if err != nil {
+			return nil, fmt.Errorf(&quot;调用模型失败: %w&quot;, err)
+		}
+		if reply == nil {
+			return nil, errors.New(&quot;模型返回了空消息&quot;)
+		}
+
+		if len(reply.ToolCalls) == 0 {
+			return &amp;chatRunResult{
+				Reply:     reply.Content,
+				ToolCalls: traces,
+				Rounds:    round,
+			}, nil
+		}
+
+		messages = append(messages, reply)
+		for _, call := range reply.ToolCalls {
+			trace, err := runToolCall(ctx, tools, call)
+			if err != nil {
+				return nil, err
+			}
+			traces = append(traces, trace)
+			messages = append(messages, schema.ToolMessage(
+				trace.Result,
+				call.ID,
+				schema.WithToolName(call.Function.Name),
+			))
+		}
+	}
+
+	return nil, fmt.Errorf(&quot;工具调用超过最大轮数 %d&quot;, maxToolRounds)
+}</code></pre>
+
+    <p>
+      <code>runChat</code> 的结构和第 05 课本课的工具闭环一样：把消息交给
+      <code>chatModel.Generate</code>，若返回 <code>ToolCalls</code> 就执行工具、回填
+      <code>schema.ToolMessage</code>，直到模型不再请求工具。区别在于它把
+      <code>opts ...model.Option</code> 透传给每一轮调用：温度、长度、停止词、工具列表和
+      <code>tool_choice</code> 都由这一组选项决定。调用期传入的 <code>model.WithTools(toolInfos)</code>
+      在每一轮都存在，所以不需要像第 05 课那样预先派生一个绑定工具的新模型实例。
+    </p>
+    <p>
+      注意第一轮之后追加的 <code>model.WithToolChoice(schema.ToolChoiceAllowed)</code>：如果请求给了
+      <code>tool_choice=forced</code>，第一轮模型一定调用工具；但工具结果回填后的第二轮如果仍然带有
+      <code>forced</code>，模型又会被强制调用工具，容易一直循环。由于多个 <code>Option</code> 是按顺序
+      应用的、后面的覆盖前面的，<code>append</code> 一个 <code>allowed</code> 选项就能只在后续轮次放开
+      工具选择，同时保留温度等其他选项。这也是本课把选项放在调用期而不是改模型实例的一个好处：
+      同一组基础选项，可以按轮次临时追加覆盖项。
+    </p>
+
+    <h3>走读三：重试 / 失败切换封装</h3>
+    <pre><code>// resilientChatModel 是包在模型外面的一层封装：先对主模型按次数重试，
+// 仍然失败时切换到备用模型。它只依赖 BaseChatModel 接口，所以任何模型都能包。
+type resilientChatModel struct {
+	primary     model.BaseChatModel
+	fallback    model.BaseChatModel
+	maxRetries  int
+	baseDelay   time.Duration
+	shouldRetry func(ctx context.Context, err error) bool
+}
+
+var _ model.BaseChatModel = (*resilientChatModel)(nil)
+
+func newResilientChatModel(primary, fallback model.BaseChatModel, maxRetries int, baseDelay time.Duration) *resilientChatModel {
+	if maxRetries &lt; 0 {
+		maxRetries = 0
+	}
+	if baseDelay &lt; 0 {
+		baseDelay = 0
+	}
+	return &amp;resilientChatModel{
+		primary:    primary,
+		fallback:   fallback,
+		maxRetries: maxRetries,
+		baseDelay:  baseDelay,
+		shouldRetry: func(ctx context.Context, err error) bool {
+			if err == nil {
+				return false
+			}
+			// 调用方已经取消或超时，不再重试。
+			return ctx.Err() == nil
+		},
+	}
+}
+
+func (r *resilientChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	if r.primary == nil {
+		return nil, errors.New(&quot;resilientChatModel: primary model is nil&quot;)
+	}
+	msg, err := r.generateWithRetry(ctx, r.primary, input, opts...)
+	if err == nil {
+		return msg, nil
+	}
+	if r.fallback == nil || ctx.Err() != nil {
+		return nil, fmt.Errorf(&quot;主模型调用失败: %w&quot;, err)
+	}
+	fallbackMsg, fallbackErr := r.generateWithRetry(ctx, r.fallback, input, opts...)
+	if fallbackErr == nil {
+		return fallbackMsg, nil
+	}
+	return nil, fmt.Errorf(&quot;主模型失败: %w；备用模型也失败: %w&quot;, err, fallbackErr)
+}
+
+func (r *resilientChatModel) generateWithRetry(
+	ctx context.Context,
+	target model.BaseChatModel,
+	input []*schema.Message,
+	opts ...model.Option,
+) (*schema.Message, error) {
+	var lastErr error
+	for attempt := 0; attempt &lt;= r.maxRetries; attempt++ {
+		if attempt &gt; 0 {
+			if err := sleepContext(ctx, r.backoff(attempt)); err != nil {
+				return nil, err
+			}
+		}
+		msg, err := target.Generate(ctx, input, opts...)
+		if err == nil {
+			return msg, nil
+		}
+		lastErr = err
+		if !r.canRetry(ctx, err) {
+			break
+		}
+	}
+	return nil, lastErr
+}</code></pre>
+
+    <p>
+      <code>resilientChatModel</code> 只实现 <code>model.BaseChatModel</code> 的两个方法，因此可以包住任何模型：
+      <code>Generate</code> 先在主模型上按 <code>maxRetries</code> 重试，初始调用加上重试总共最多
+      <code>maxRetries + 1</code> 次；每次失败后按 <code>baseDelay</code> 指数退避（上限 10 秒，
+      <code>sleepContext</code> 同时监听 <code>ctx.Done()</code>），遇到上下文已取消或
+      <code>shouldRetry</code> 返回 <code>false</code> 就不再重试。主模型把所有尝试都走完仍失败，
+      才轮到 <code>fallback</code>；备用模型同样享受这层重试。错误信息用多个 <code>%w</code> 包装，
+      <code>errors.Is</code> 可以同时匹配主模型和备用模型的底层错误。本课 <code>main.go</code> 里
+      <code>fallback</code> 传 <code>nil</code>，只启用 2 次重试；测试里用桩模型验证了“重试后成功”、
+      “重试耗尽切备用”、“上下文取消立即停止”和“Stream 建立失败也会重试”。
+    </p>
+    <p>
+      <code>Stream</code> 的实现与 <code>Generate</code> 对称，但它只在 <code>Stream</code> 建立失败时重试；
+      如果流已经返回、读到一半才出错，就需要先把流 <code>Copy</code> 一份完整消费来判断，Eino ADK 内置的
+      retry 封装正是这么做的。这也引出 Eino 已经提供的正式配置：在
+      <code>adk.ChatModelAgentConfig</code>（以及泛型版本 <code>TypedChatModelAgentConfig[M]</code>）里，
+      可以直接设置 <code>ModelRetryConfig</code> 和 <code>ModelFailoverConfig</code>，由框架在
+      ChatModelAgent 内部套上重试与失败切换包装，不需要自己写。前者的
+      <code>TypedModelRetryConfig[M]</code> 有 <code>MaxRetries</code>、<code>ShouldRetry</code>
+      （拿到一次调用的输入、选项、输出消息和错误，返回是否重试、是否改写错误、是否修改下一轮输入或追加选项）、
+      已弃用的 <code>IsRetryAble</code> 和 <code>BackoffFunc</code>，重试耗尽时返回
+      <code>*adk.RetryExhaustedError</code>（<code>errors.Is(err, adk.ErrExceedMaxRetries)</code>，
+      <code>LastErr</code> 保留最后一次错误）。后者的
+      <code>ModelFailoverConfig[M]</code> 有 <code>MaxRetries</code>（失败切换尝试次数）、
+      <code>ShouldFailover</code> 和 <code>GetFailoverModel</code>；框架会记住上一次成功的模型并优先复用它，
+      失败时回调 <code>GetFailoverModel</code>，回调拿到 <code>FailoverContext</code>
+      （<code>FailoverAttempt</code>、<code>InputMessages</code>、<code>LastOutputMessage</code>、
+      <code>LastErr</code>），可以返回备用模型以及改写后的消息；同时配置 retry 和 failover 时，
+      <code>LastErr</code> 会是 <code>*RetryExhaustedError</code>。第 15 课进入 ADK 后会正式用上它们，
+      这里先手写一遍最小封装，把两种机制的关系看清楚。
+    </p>
+
+    <h3>补充：AgenticModel 与 AgenticMessage</h3>
+    <pre><code>// agenticAdapter 把消息式的 BaseChatModel 适配成 AgenticModel。
+// 真实的 provider 级 AgenticModel 会直接处理 AgenticMessage 里的
+// FunctionToolCall / FunctionToolResult 等内容块；DeepSeek 组件当前实现的是
+// ToolCallingChatModel，这里用一个最小适配器演示 AgenticModel 的接口与消息形态。
+type agenticAdapter struct {
+	inner model.BaseChatModel
+}
+
+var _ model.AgenticModel = (*agenticAdapter)(nil)
+
+func newAgenticAdapter(inner model.BaseChatModel) model.AgenticModel {
+	return &amp;agenticAdapter{inner: inner}
+}
+
+func (a *agenticAdapter) Generate(
+	ctx context.Context,
+	input []*schema.AgenticMessage,
+	opts ...model.Option,
+) (*schema.AgenticMessage, error) {
+	msgs, err := agenticInputToMessages(input)
+	if err != nil {
+		return nil, err
+	}
+	reply, err := a.inner.Generate(ctx, msgs, opts...)
+	if err != nil {
+		return nil, fmt.Errorf(&quot;调用模型失败: %w&quot;, err)
+	}
+	if reply == nil {
+		return nil, errors.New(&quot;模型返回了空消息&quot;)
+	}
+	return &amp;schema.AgenticMessage{
+		Role: schema.AgenticRoleTypeAssistant,
+		ContentBlocks: []*schema.ContentBlock{
+			schema.NewContentBlock(&amp;schema.AssistantGenText{Text: reply.Content}),
+		},
+	}, nil
+}
+
+func runAgentic(
+	ctx context.Context,
+	agenticModel model.AgenticModel,
+	prompt string,
+	opts ...model.Option,
+) (string, error) {
+	if agenticModel == nil {
+		return &quot;&quot;, errors.New(&quot;agentic model is nil&quot;)
+	}
+	input := []*schema.AgenticMessage{
+		schema.SystemAgenticMessage(agenticSystemPrompt),
+		schema.UserAgenticMessage(prompt),
+	}
+	out, err := agenticModel.Generate(ctx, input, opts...)
+	if err != nil {
+		return &quot;&quot;, fmt.Errorf(&quot;调用 agentic 模型失败: %w&quot;, err)
+	}
+	if out == nil {
+		return &quot;&quot;, errors.New(&quot;模型返回了空消息&quot;)
+	}
+	reply := strings.TrimSpace(agenticText(out))
+	if reply == &quot;&quot; {
+		return &quot;&quot;, errors.New(&quot;模型回复中没有文本块&quot;)
+	}
+	return reply, nil
+}</code></pre>
+
+    <p>
+      第 05 课和第 01 课用的都是 <code>*schema.Message</code>：一条消息有 <code>Role</code> 和
+      <code>Content</code>，工具调用放在 assistant 消息的 <code>ToolCalls</code> 里，工具结果是一条 role 为
+      <code>tool</code> 的独立消息。<code>AgenticModel</code> 走的是另一套消息格式
+      <code>*schema.AgenticMessage</code>：它的 <code>Role</code> 只有 system / user / assistant 三种
+      （<code>schema.AgenticRoleType</code>），内容是一个 <code>ContentBlocks []*schema.ContentBlock</code>
+      切片，每个块有自己的类型和载荷，比如用户文本 <code>UserInputText</code>、模型文本
+      <code>AssistantGenText</code>、推理 <code>Reasoning</code>、函数调用 <code>FunctionToolCall</code>、
+      函数结果 <code>FunctionToolResult</code>，以及服务端工具和 MCP 相关的块。
+      <code>schema.NewContentBlock(&amp;schema.UserInputText{Text: "..."})</code> 会根据载荷自动填好
+      <code>Type</code>；<code>schema.SystemAgenticMessage</code> 和 <code>schema.UserAgenticMessage</code>
+      只是构造这些块的便捷函数。流式场景下，合并 chunk 用的是 <code>schema.ConcatAgenticMessages</code>，
+      对应消息式的 <code>schema.ConcatMessages</code>。
+    </p>
+    <p>
+      因为 <code>AgenticModel</code> 不暴露 <code>WithTools</code>，工具列表统一通过调用期的
+      <code>model.WithTools</code> 传入；（必要时还有 <code>model.WithAgenticToolChoice</code> 控制 agentic 侧的
+      工具选择。）provider 的原生 agentic 模型会在模型这一侧完成工具调用循环，返回的
+      <code>AgenticMessage</code> 里已经包含工具调用与结果块，所以 ADK 的 <code>ChatModelAgent</code> 对
+      agentic 消息会走单次调用而不是消息式模型的 ReAct 循环。这里有一个现实限制：
+      <code>eino-ext</code> 的 DeepSeek 组件 v0.1.7 实现的是 <code>ToolCallingChatModel</code>，还没有实现
+      <code>AgenticModel</code>，所以练习里的 <code>agenticAdapter</code> 只是把
+      <code>AgenticMessage</code> 的文本块转成 <code>schema.Message</code> 交给底层模型，再把回复包装成
+      <code>AssistantGenText</code> 块；<code>Stream</code> 方法用 <code>schema.StreamReaderWithConvert</code>
+      逐块转换，并用 <code>schema.ErrNoValue</code> 跳过空 chunk。它让你能在同一个项目里观察到
+      <code>model.AgenticModel</code> 的签名和 <code>AgenticMessage</code> 的结构；
+      真正接入 agentic 模型时，换成一个原生实现了 <code>AgenticModel</code> 的组件即可，上层泛型智能体代码不用改。
+    </p>
+
+    <h2 id="verify">运行与验证</h2>
+    <pre><code>go test -short ./...   # 只跑校验测试，不调用真实 API
+go test ./...          # 额外真实调用 DeepSeek，验证选项与 char_count 工具调用（消耗少量 token）</code></pre>
+    <p>
+      不联网的测试覆盖了选项构造与参数校验、<code>httptest</code> 抓包验证 DeepSeek 请求里的通用选项和
+      <code>deepseek.WithExtraFields</code>、重试与失败切换封装、<code>AgenticModel</code> 适配与
+      <code>AgenticMessage</code> 文本块转换，以及 <code>/api/chat</code>、<code>/api/agentic</code> 两个接口。
+      启动服务后可以先看默认选项，再覆盖它们：
+    </p>
+    <pre><code>curl -s http://127.0.0.1:8080/api/chat \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "messages": [{"role": "user", "content": "请调用 char_count 工具统计文本 Eino 的字符数，然后回答。"}],
+    "options": {
+      "temperature": 0.1,
+      "max_tokens": 128,
+      "tool_choice": "forced",
+      "extra_fields": {"custom_flag": "demo"}
+    }
+  }'</code></pre>
+    <p>
+      响应里的 <code>effective_options</code> 会列出这次真正生效的
+      <code>temperature</code>、<code>max_tokens</code>、<code>top_p</code>、<code>tool_choice</code>、
+      <code>tools</code> 和 <code>extra_fields</code>，同时 <code>tool_calls</code> 展示
+      <code>char_count</code> 的执行轨迹。也可以打开 <a href="model-demo.html">模型配置演示页</a> 调整参数，
+      或调用 Agentic 接口：
+    </p>
+    <pre><code>curl -s http://127.0.0.1:8080/api/agentic \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt": "用两句话介绍 Eino 的 AgenticModel。", "options": {"temperature": 0.2, "max_tokens": 128}}'</code></pre>
+
+    <h2 id="next">下一课</h2>
+    <p>
+      第 07 课「Embedding、Indexer 与 Document」进入 RAG 基础：用 <code>schema.Document</code> 表示文档，
+      用 <code>Embedding</code> 把文本变成向量，再用 <code>Indexer</code> 和 <code>DocumentLoader</code>
+      搭起一个可检索的内存索引。
+    </p>
+
+    <nav class="pager">
+      <a href="05-tools.html">← 上一课</a>
+      <span>下一课：07 · Embedding、Indexer 与 Document（待建）</span>
+    </nav>
+  </main>
+
+  <footer>
+    学 Eino · 每课一个独立可运行的 Go 项目。运行命令统一为在练习目录内执行 <code>go run .</code> / <code>go test ./...</code>。
+  </footer>
+
+  <script src="chat.js?v=5"></script>
+  <script src="app.js?v=6"></script>
+</body>
+</html>

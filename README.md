@@ -2,7 +2,7 @@
 
 一本围绕 [CloudWeGo Eino](https://github.com/cloudwego/eino) 的交互式练习册：**每一课 = 一页叙事式讲义 + 一个独立可运行的 Go 练习项目**，直接调用真实 DeepSeek 模型，边读边跑。
 
-课程共 5 个阶段、21 课，覆盖 ChatModel、消息与模板、流式输出、Tool / RAG、compose 编排、ADK 智能体和综合实战。当前已开放第 01、02、03、04、05 课，其余课程按 [GUIDE.md](GUIDE.md) 的规划逐步补充。
+课程共 5 个阶段、21 课，覆盖 ChatModel、消息与模板、流式输出、Tool / RAG、compose 编排、ADK 智能体和综合实战。当前已开放第 01、02、03、04、05、06 课，其余课程按 [GUIDE.md](GUIDE.md) 的规划逐步补充。
 
 ## 界面预览
 
@@ -28,6 +28,8 @@ learn_eino/
 │   ├── stream-demo.html     # 第 04 课的流式演示页
 │   ├── 05-tools.html
 │   ├── tool-demo.html       # 第 05 课的工具调用演示页
+│   ├── 06-model-advanced.html
+│   ├── model-demo.html      # 第 06 课的模型配置演示页
 │   ├── style.css
 │   ├── app.js
 │   └── chat.js
@@ -52,9 +54,14 @@ learn_eino/
     │   ├── main.go / stream.go / server.go
     │   ├── *_test.go
     │   └── README.md
-    └── 05-tools/
+    ├── 05-tools/
         ├── go.mod / go.sum
         ├── main.go / tool.go / server.go
+        ├── *_test.go
+        └── README.md
+    └── 06-model-advanced/
+        ├── go.mod / go.sum
+        ├── main.go / model.go / wrapper.go / agentic.go / chat.go / tool.go / server.go
         ├── *_test.go
         └── README.md
 ```
@@ -67,10 +74,10 @@ learn_eino/
    DEEPSEEK_API_KEY=sk-xxxx
    ```
 
-2. 启动第 05 课的练习服务（前四课同理，把目录换成 `01-hello-chatmodel` / `02-conversation` / `03-chattemplate` / `04-streaming`）：
+2. 启动第 06 课的练习服务（前五课同理，把目录换成 `01-hello-chatmodel` / `02-conversation` / `03-chattemplate` / `04-streaming` / `05-tools`）：
 
    ```bash
-   cd exercises/05-tools
+   cd exercises/06-model-advanced
    go run .
    ```
 
@@ -81,8 +88,9 @@ learn_eino/
    ```
 
    在讲义页点击右下角「问 Eino」，即可在侧边栏和真实模型对话。
-   第 05 课的 `POST /api/chat` 会跑完工具调用闭环并返回 `tool_calls` / `rounds`，侧边栏展示最终回复，
-   也可以打开 `/tool-demo.html` 查看每次工具调用的参数与结果；
+   第 06 课的 `POST /api/chat` 支持在 `options` 里传调用期 `model.Option`（温度、长度、停止词、工具选择等），
+   并通过 `POST /api/agentic` 演示 `AgenticModel` / `AgenticMessage`；可以打开 `/model-demo.html` 调整选项，
+   第 05 课也可以打开 `/tool-demo.html` 查看每次工具调用的参数与结果；
    第 04 课侧边栏默认走流式接口 `POST /api/stream`（SSE），回复逐块显示，顶部可切换「流式 / 非流式」，
    另外提供演示页 `/stream-demo.html` 与 `GET /api/stream/merge-demo`。
 
@@ -105,7 +113,7 @@ go test ./...          # 额外真实调用 DeepSeek（消耗少量 token；无 
 | 阶段 | 内容 | 课程 |
 |---|---|---|
 | 阶段 1 · 基础入门 | ChatModel、消息、模板、流式 | 01 ✅、02 ✅、03 ✅、04 ✅ |
-| 阶段 2 · 组件与 RAG | Tool、Model 进阶、Embedding / Indexer、Retriever | 05 ✅、06–08 |
+| 阶段 2 · 组件与 RAG | Tool、Model 进阶、Embedding / Indexer、Retriever | 05 ✅、06 ✅、07–08 |
 | 阶段 3 · 编排引擎 compose | Graph、Chain / Workflow、Branch / State、子图与中断 | 09–14 |
 | 阶段 4 · 智能体 ADK | Runner、中间件、中断恢复、多智能体、容错 | 15–19 |
 | 阶段 5 · 综合实战 | RAG + Tools + Graph、Agent + 流式 + 中断恢复 | 20–21 |
@@ -115,6 +123,7 @@ go test ./...          # 额外真实调用 DeepSeek（消耗少量 token；无 
 第 03 课说明见 [exercises/03-chattemplate/README.md](exercises/03-chattemplate/README.md)。
 第 04 课说明见 [exercises/04-streaming/README.md](exercises/04-streaming/README.md)。
 第 05 课说明见 [exercises/05-tools/README.md](exercises/05-tools/README.md)。
+第 06 课说明见 [exercises/06-model-advanced/README.md](exercises/06-model-advanced/README.md)。
 
 ## 分支约定
 

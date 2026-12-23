@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>06 · 模型配置演示 — 学 Eino</title>
+  <link rel="stylesheet" href="style.css?v=6" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">学 <span>Eino</span></a>
+      <nav>
+        <a href="06-model-advanced.html">← 返回第 06 课</a>
+        &nbsp;·&nbsp;
+        <a href="index.html">课程目录</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <span class="eyebrow">Lesson 06 · Demo</span>
+      <h1>模型配置演示</h1>
+      <p class="lead">
+        调整下面的调用期选项，页面向 <code>POST /api/chat</code> 发送
+        <code>options</code>，服务端把它翻译成 <code>model.Option</code> 传给模型，
+        并把最终生效的配置放在 <code>effective_options</code> 里返回。也可以切到
+        <code>POST /api/agentic</code> 观察 <code>AgenticModel</code> 的调用。
+      </p>
+    </div>
+
+    <div class="stream-demo">
+      <label class="stream-label" for="prompt">提问</label>
+      <textarea id="prompt" class="stream-input" rows="3">请调用 char_count 工具统计文本 Eino 的字符数，然后回答。</textarea>
+
+      <div class="demo-grid">
+        <label class="demo-field">
+          <span>temperature</span>
+          <input id="temperature" type="number" min="0" max="2" step="0.1" value="0.7" />
+        </label>
+        <label class="demo-field">
+          <span>max_tokens</span>
+          <input id="max-tokens" type="number" min="1" max="8192" step="1" value="128" />
+        </label>
+        <label class="demo-field">
+          <span>top_p</span>
+          <input id="top-p" type="number" min="0" max="1" step="0.1" value="1" />
+        </label>
+        <label class="demo-field">
+          <span>tool_choice</span>
+          <select id="tool-choice">
+            <option value="allowed">allowed</option>
+            <option value="forced">forced</option>
+            <option value="forbidden">forbidden</option>
+          </select>
+        </label>
+        <label class="demo-field demo-field-wide">
+          <span>stop（用逗号分隔，可留空）</span>
+          <input id="stop" type="text" placeholder="例如：\n\n, 结束" />
+        </label>
+      </div>
+
+      <div class="stream-actions">
+        <button id="send-chat" class="stream-send" type="button">运行 /api/chat</button>
+        <button id="send-agentic" class="stream-example" type="button">运行 /api/agentic</button>
+        <button class="stream-example" type="button" data-prompt="请调用 char_count 工具统计文本 Eino 的字符数，然后回答。" data-choice="forced">强制工具调用</button>
+        <button class="stream-example" type="button" data-prompt="Eino 是什么？用两句话介绍。" data-choice="forbidden">禁用工具</button>
+        <span id="status" class="stream-meta">等待发送</span>
+      </div>
+
+      <label class="stream-label" for="reply">回复</label>
+      <pre id="reply" class="stream-output" aria-live="polite">模型的回复会显示在这里。</pre>
+      <label class="stream-label" for="effective">生效选项 effective_options</label>
+      <pre id="effective" class="stream-output" aria-live="polite">这里会显示本次真正传给模型的选项。</pre>
+      <label class="stream-label" for="trace">工具调用轨迹</label>
+      <pre id="trace" class="stream-output" aria-live="polite">调用工具时，这里会显示每次工具调用的参数与结果。</pre>
+      <p id="meta" class="stream-meta">接口：<code id="endpoint"></code> · API Key 只在服务端</p>
+    </div>
+
+    <div class="callout">
+      <strong>提示：</strong>
+      先确认已经在 <code>exercises/06-model-advanced</code> 目录执行过 <code>go run .</code>。
+      <code>temperature</code> 必须在 0–2、<code>max_tokens</code> 必须在 1–8192、<code>top_p</code> 必须在 0–1；
+      超出范围时接口会返回 400，并把具体原因写在 <code>error</code> 字段里。
+      Agentic 演示不带工具，所以 <code>tool_choice</code> 不会发送。
+    </div>
+
+    <p>想直接观察原始响应，可以在终端执行：</p>
+    <pre><code>curl -s http://127.0.0.1:8080/api/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"统计 Eino 的字符数"}],"options":{"temperature":0.1,"max_tokens":128,"tool_choice":"forced"}}'</code></pre>
+  </main>
+
+  <footer>
+    学 Eino · 每课一个独立可运行的 Go 项目。运行命令统一为在练习目录内执行 <code>go run .</code> / <code>go test ./...</code>。
+  </footer>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var httpBase = /^https?:$/.test(location.protocol) ? "" : "http://127.0.0.1:8080";
+      var chatEndpoint = httpBase + "/api/chat";
+      var agenticEndpoint = httpBase + "/api/agentic";
+      document.getElementById("endpoint").textContent = chatEndpoint + " · " + agenticEndpoint;
+
+      var promptEl = document.getElementById("prompt");
+      var tempEl = document.getElementById("temperature");
+      var maxTokensEl = document.getElementById("max-tokens");
+      var topPEl = document.getElementById("top-p");
+      var toolChoiceEl = document.getElementById("tool-choice");
+      var stopEl = document.getElementById("stop");
+      var sendChatBtn = document.getElementById("send-chat");
+      var sendAgenticBtn = document.getElementById("send-agentic");
+      var statusEl = document.getElementById("status");
+      var replyEl = document.getElementById("reply");
+      var effectiveEl = document.getElementById("effective");
+      var traceEl = document.getElementById("trace");
+
+      document.querySelectorAll(".stream-example").forEach(function (btn) {
+        var choice = btn.getAttribute("data-choice");
+        if (!choice) return;
+        btn.addEventListener("click", function () {
+          promptEl.value = btn.getAttribute("data-prompt") || "";
+          toolChoiceEl.value = choice;
+          promptEl.focus();
+        });
+      });
+
+      function setBusy(busy) {
+        sendChatBtn.disabled = busy;
+        sendAgenticBtn.disabled = busy;
+        promptEl.disabled = busy;
+        sendChatBtn.textContent = busy ? "调用中…" : "运行 /api/chat";
+      }
+
+      function numberValue(el) {
+        var raw = el.value.trim();
+        if (raw === "") return undefined;
+        var n = Number(raw);
+        return Number.isFinite(n) ? n : raw;
+      }
+
+      function buildOptions(includeTools) {
+        var options = {};
+        var temperature = numberValue(tempEl);
+        var maxTokens = numberValue(maxTokensEl);
+        var topP = numberValue(topPEl);
+        if (temperature !== undefined) options.temperature = temperature;
+        if (maxTokens !== undefined) options.max_tokens = maxTokens;
+        if (topP !== undefined) options.top_p = topP;
+
+        var stop = stopEl.value.split(",").map(function (s) {
+          return s.trim().replace(/\\n/g, "\n");
+        }).filter(function (s) {
+          return s.length > 0;
+        });
+        if (stop.length > 0) options.stop = stop;
+        if (includeTools) options.tool_choice = toolChoiceEl.value;
+        return options;
+      }
+
+      function formatTrace(data) {
+        var calls = Array.isArray(data.tool_calls) ? data.tool_calls : [];
+        if (calls.length === 0) return "本次没有调用工具（模型直接回答）。";
+        var lines = [];
+        calls.forEach(function (call, index) {
+          lines.push("第 " + (index + 1) + " 次工具调用");
+          lines.push("  工具：" + (call.name || ""));
+          lines.push("  参数：" + (call.arguments || ""));
+          lines.push("  结果：" + (call.result || ""));
+          lines.push("");
+        });
+        lines.push("模型调用轮数：" + (data.rounds || 0));
+        return lines.join("\n");
+      }
+
+      async function postJSON(url, payload) {
+        var res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        var text = await res.text();
+        var data = null;
+        try {
+          data = JSON.parse(text);
+        } catch (e) {
+          /* 非 JSON 响应保留原文 */
+        }
+        if (!res.ok) {
+          var message = data && data.error ? data.error : text;
+          throw new Error(message || "HTTP " + res.status);
+        }
+        if (!data) throw new Error("响应不是合法的 JSON");
+        return data;
+      }
+
+      function showError(err, label) {
+        var msg = String((err && err.message) || err);
+        if (err instanceof TypeError) {
+          msg += "（请先在 exercises/06-model-advanced 目录执行 go run .）";
+        }
+        statusEl.textContent = label + "失败";
+        replyEl.textContent = "错误：" + msg;
+        effectiveEl.textContent = "";
+        traceEl.textContent = "";
+      }
+
+      async function runChat() {
+        var prompt = promptEl.value.trim();
+        if (!prompt) {
+          statusEl.textContent = "请先输入问题";
+          return;
+        }
+        setBusy(true);
+        statusEl.textContent = "调用 /api/chat 中…";
+        replyEl.textContent = "等待回复…";
+        var start = performance.now();
+        try {
+          var data = await postJSON(chatEndpoint, {
+            messages: [{ role: "user", content: prompt }],
+            options: buildOptions(true)
+          });
+          var elapsed = Math.round(performance.now() - start);
+          replyEl.textContent = data.reply || "（空回复）";
+          effectiveEl.textContent = JSON.stringify(data.effective_options || {}, null, 2);
+          traceEl.textContent = formatTrace(data);
+          var count = Array.isArray(data.tool_calls) ? data.tool_calls.length : 0;
+          statusEl.textContent = "完成 · " + (data.rounds || 0) + " 轮 · " + count + " 次工具调用 · " + elapsed + " ms";
+        } catch (err) {
+          showError(err, "/api/chat ");
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      async function runAgentic() {
+        var prompt = promptEl.value.trim();
+        if (!prompt) {
+          statusEl.textContent = "请先输入提示词";
+          return;
+        }
+        setBusy(true);
+        statusEl.textContent = "调用 /api/agentic 中…";
+        replyEl.textContent = "等待回复…";
+        var start = performance.now();
+        try {
+          var options = buildOptions(false);
+          var data = await postJSON(agenticEndpoint, { prompt: prompt, options: options });
+          var elapsed = Math.round(performance.now() - start);
+          replyEl.textContent = data.reply || "（空回复）";
+          effectiveEl.textContent = "AgenticModel 只用到了以下调用期选项：\n" + JSON.stringify(options, null, 2);
+          traceEl.textContent = "Agentic 演示没有携带工具，底层适配器把 AgenticMessage 转成消息后调用模型。";
+          statusEl.textContent = "完成 · AgenticModel · " + elapsed + " ms";
+        } catch (err) {
+          showError(err, "/api/agentic ");
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      sendChatBtn.addEventListener("click", runChat);
+      sendAgenticBtn.addEventListener("click", runAgentic);
+      promptEl.addEventListener("keydown", function (e) {
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") runChat();
+      });
+    })();
+  </script>
+  <script src="app.js?v=6"></script>
+</body>
+</html>

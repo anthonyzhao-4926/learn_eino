@@ -1175,3 +1175,39 @@ a.lesson-row .lesson-num { background: var(--accent); color: #fff; }
   content: "流式回复会逐块出现在这里…";
   color: #94a3b8;
 }
+
+.demo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px 12px;
+  margin-top: 12px;
+}
+
+.demo-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.demo-field-wide { grid-column: 1 / -1; }
+
+.demo-field input,
+.demo-field select {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 9px;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--text);
+  background: #f8fafc;
+}
+
+.demo-field input:focus,
+.demo-field select:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: #fff;
+}
